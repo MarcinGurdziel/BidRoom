@@ -34,7 +34,7 @@ class ServerIT {
             db.transaction(c->{
                 Sql.update(c,"DROP TRIGGER IF EXISTS bidroom_test_failure ON auction_event");
                 // Delete in foreign-key order to avoid rewriting table and index files at each setup.
-                for(String table:List.of("auction_win_ack","auction_photo","auction_report","diagnostic_log","security_audit",
+                for(String table:List.of("chat_message","auction_win_ack","auction_photo","auction_report","diagnostic_log","security_audit",
                     "command_result","auction_event","bid","auction","app_user")) Sql.update(c,"DELETE FROM "+table);
                 return null;
             });
@@ -539,6 +539,61 @@ class ServerIT {
         other.request("SESSION_RESUME",Map.of("token",token)).checked();first.request("LOGOUT",Map.of()).checked();assertEquals("SESSION_EXPIRED",other.request("LIST_AUCTIONS",Map.of()).error().code());
         token=first.request("LOGIN",new Credentials("bidder",password)).checked().path("token").asText();advance(1801);
         assertEquals("SESSION_EXPIRED",other.request("SESSION_RESUME",Map.of("token",token)).error().code());
+    }
+
+    @Test void globalAndAuctionChatPersistAndBroadcastWithEmojis() throws Exception {
+        RpcConnection alice=user("chat_alice");
+        BlockingQueue<Wire> bobEvents=new LinkedBlockingQueue<>();
+        RpcConnection bob=new RpcConnection("127.0.0.1",server.port(),false,bobEvents::add);sockets.add(bob);
+        bob.request("HELLO",Map.of()).checked();
+        bob.request("REGISTER",new Registration("chat_bob","Bob Czat",password)).checked();
+        bob.request("LOGIN",new Credentials("chat_bob",password)).checked();
+
+        assertEquals("VALIDATION_ERROR",alice.request("SEND_CHAT",Map.of("body","   ")).error().code());
+
+        String globalText="Cześć wszystkim! 🔥🎉";
+        ChatMessage sentGlobal=Json.read(alice.request("SEND_CHAT",Map.of("body",globalText)).checked(),ChatMessage.class);
+        assertNull(sentGlobal.auctionId());
+        assertEquals(globalText,sentGlobal.body());
+
+        Wire globalPush=null;
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(globalPush==null&&System.nanoTime()<deadline) {
+            Wire ev=bobEvents.poll(200,TimeUnit.MILLISECONDS);
+            if(ev!=null&&"CHAT_MESSAGE".equals(ev.eventType())&&ev.payload().path("auctionId").isNull()) globalPush=ev;
+        }
+        assertNotNull(globalPush,"Zalogowany użytkownik powinien otrzymać globalną wiadomość czatu");
+        assertEquals(globalText,globalPush.payload().path("body").asText());
+
+        var globalHistory=bob.request("GET_CHAT",Map.of("limit",50)).checked().path("items");
+        assertEquals(1,globalHistory.size());
+        assertEquals(globalText,globalHistory.get(0).path("body").asText());
+
+        Auction hiddenDraft=draft(alice);
+        assertEquals("NOT_FOUND",bob.request("SEND_CHAT",Map.of("auctionId",hiddenDraft.auctionId(),"body","Hej")).error().code());
+        assertEquals("NOT_FOUND",bob.request("GET_CHAT",Map.of("auctionId",hiddenDraft.auctionId())).error().code());
+
+        Auction live=published(alice);
+        bob.request("SUBSCRIBE_AUCTION",Map.of("auctionId",live.auctionId())).checked();
+
+        String auctionText="Zapraszam do licytacji 💰⚡";
+        ChatMessage sentAuction=Json.read(alice.request("SEND_CHAT",Map.of("auctionId",live.auctionId(),"body",auctionText)).checked(),ChatMessage.class);
+        assertEquals(live.auctionId(),sentAuction.auctionId());
+        assertEquals(auctionText,sentAuction.body());
+
+        Wire auctionPush=null;
+        long auctionDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(auctionPush==null&&System.nanoTime()<auctionDeadline) {
+            Wire ev=bobEvents.poll(200,TimeUnit.MILLISECONDS);
+            if(ev!=null&&"CHAT_MESSAGE".equals(ev.eventType())&&live.auctionId().toString().equals(ev.payload().path("auctionId").asText())) auctionPush=ev;
+        }
+        assertNotNull(auctionPush,"Obserwator aukcji powinien otrzymać wiadomość z czatu aukcji");
+        assertEquals(auctionText,auctionPush.payload().path("body").asText());
+
+        var auctionHistory=bob.request("GET_CHAT",Map.of("auctionId",live.auctionId(),"limit",50)).checked().path("items");
+        assertEquals(1,auctionHistory.size());
+        assertEquals(auctionText,auctionHistory.get(0).path("body").asText());
+        assertEquals(1,bob.request("GET_CHAT",Map.of("limit",50)).checked().path("items").size());
     }
 }
 

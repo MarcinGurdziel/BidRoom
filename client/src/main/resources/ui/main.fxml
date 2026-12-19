@@ -14,6 +14,7 @@
     <Button fx:id="wonNav" text="Wygrane" onAction="#wonCatalog" maxWidth="Infinity" styleClass="nav,accent-lime"/>
     <Button fx:id="mineNav" text="Moje aukcje" onAction="#myCatalog" maxWidth="Infinity" styleClass="nav,accent-amber"/>
     <Button fx:id="historyNav" text="Historia" onAction="#historyCatalog" maxWidth="Infinity" styleClass="nav,accent-violet"/>
+    <Button fx:id="chatNav" text="Czat" onAction="#chatRoom" maxWidth="Infinity" styleClass="nav,accent-cyan"/>
     <Button fx:id="adminNav" text="Administracja" onAction="#administration" maxWidth="Infinity" styleClass="nav,accent-pink"/>
     <Region VBox.vgrow="ALWAYS"/>
     <VBox spacing="6" styleClass="sidebar-prefs">

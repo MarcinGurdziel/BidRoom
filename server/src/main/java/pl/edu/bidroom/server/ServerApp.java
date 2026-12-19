@@ -2,6 +2,7 @@ package pl.edu.bidroom.server;
 
 import pl.edu.bidroom.common.*;
 import pl.edu.bidroom.common.Models.Auction;
+import pl.edu.bidroom.common.Models.ChatMessage;
 import pl.edu.bidroom.server.persistence.*;
 import pl.edu.bidroom.server.service.*;
 import pl.edu.bidroom.server.transport.*;
@@ -18,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class ServerApp implements AutoCloseable {
     private final ServerConfig config;private final Clock clock;
-    private Database db;private Connection guard;private AuctionService auctions;private AuthService auth;private LogService logs;private ReportService reports;private PhotoService photos;private final TaskRegistry tasks=new TaskRegistry();private final long started=System.nanoTime();
+    private Database db;private Connection guard;private AuctionService auctions;private AuthService auth;private LogService logs;private ReportService reports;private PhotoService photos;private ChatService chat;private final TaskRegistry tasks=new TaskRegistry();private final long started=System.nanoTime();
     private ServerSocket listener;private DatagramSocket discoverySocket;private final ExecutorService executor=Executors.newVirtualThreadPerTaskExecutor();
     private final Set<ClientSessionHandler> clients=ConcurrentHashMap.newKeySet();
     private final Semaphore clientSlots;private final Semaphore bytes=new Semaphore(16*1024*1024);
@@ -36,6 +37,7 @@ public final class ServerApp implements AutoCloseable {
             CommandService commands=new CommandService(clock,config.hmacSecret());
             auctions=new AuctionService(db,auth,commands,clock,config.maxAuctions(),tasks);auctions.onFailure(this::unavailable);
             logs=new LogService(db,config.dataDir(),tasks,clock);tasks.onEvent(logs::record);reports=new ReportService(db,auctions.repository(),config.dataDir(),clock,logs,tasks);photos=new PhotoService(db,auth,auctions,commands,clock);
+            chat=new ChatService(db,auth,auctions.repository(),clock);chat.onMessage(this::broadcastChat);
             auctions.onSnapshot(this::broadcast);
             auctions.onOutbid(this::notifyOutbid);
             auth.onRevoke(id->{ reports.clear(id);photos.clear(id);for(ClientSessionHandler client:clients)if(id.equals(client.userId)) { var subs=List.copyOf(client.subscriptions);client.send(Wire.event("SESSION_REVOKED",clock.instant(),Map.of()));client.close();subs.forEach(this::notifyWatchers); } });
@@ -45,7 +47,7 @@ public final class ServerApp implements AutoCloseable {
                 int published = DemoAuctions.populate(auth,auctions,clock);
                 if (published>0) logs.record("DEMO_AUCTIONS_STARTED","Opublikowano aukcje demonstracyjne: "+published+".");
             }
-            Dispatcher dispatcher=new Dispatcher(db,auth,auctions,commands,logs,reports,photos,clock,config,this::metrics,this::notifyWatchers);
+            Dispatcher dispatcher=new Dispatcher(db,auth,auctions,commands,logs,reports,photos,chat,clock,config,this::metrics,this::notifyWatchers);
             executor.submit(tasks.track("ACCEPTOR","TCP",()->accept(dispatcher)));executor.submit(tasks.track("MONITOR","stan serwera",this::monitor));
             startLanDiscoveryIfEnabled();
             logs.record("SERVER_STARTED","Uruchomiono serwer i odtworzono aukcje.");
@@ -142,6 +144,13 @@ public final class ServerApp implements AutoCloseable {
                 client.send(Wire.event("OWNER_AUCTION_ENDED",clock.instant(),ended));
             }
             if(client.subscriptions.contains(auction.auctionId()))client.send(Wire.event("AUCTION_SNAPSHOT",clock.instant(),auction));
+        }
+    }
+    private void broadcastChat(ChatMessage message) {
+        Wire event=Wire.event("CHAT_MESSAGE",clock.instant(),message);
+        for(ClientSessionHandler client:clients) {
+            if(client.userId==null)continue;
+            if(message.auctionId()==null||client.subscriptions.contains(message.auctionId())) client.send(event);
         }
     }
     private void notifyOutbid(Long previousLeaderId,Auction auction) {

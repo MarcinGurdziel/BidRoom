@@ -1,6 +1,6 @@
 # Zestawienie zmian UX/UI w stosunku do wersji bazowej BidRoom 1.4.0
 
-Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu wersji bazowej **BidRoom 1.4.0** (materiał pomocniczy do sprawozdania). Zmiany objęły warstwę interfejsu klienta **JavaFX** (moduł `client`) oraz wygodne, automatyczne łączenie klientów w sieci lokalnej (Wi-Fi / LAN / hotspot) bez naruszania protokołu v2, schematu bazy PostgreSQL (Flyway V001–V004), logiki wielowątkowej ani obowiązkowego TLS dla profilu produkcyjnego i adresów publicznych.
+Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu wersji bazowej **BidRoom 1.4.0** (materiał pomocniczy do sprawozdania). Zmiany objęły warstwę interfejsu klienta **JavaFX** (w tym natywny ciemny/jasny pasek tytułu okna Windows), wygodne automatyczne łączenie w sieci lokalnej (Wi-Fi / LAN / hotspot) oraz trwały czat na żywo między użytkownikami i podczas aukcji z obsługą emotek (migracja Flyway `V005`), bez naruszania logiki wielowątkowej licytacji ani obowiązkowego TLS dla profilu produkcyjnego i adresów publicznych.
 
 ---
 
@@ -40,29 +40,51 @@ Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu 
 
 ---
 
-## 5. Zakres zmodyfikowanych plików
+## 5. Ciemny pasek tytułu okna Windows (DWM) oraz czat na żywo z emotkami
+
+- **Natywny ciemny/jasny pasek tytułu okna (`WindowTitleBar.java`, `pom.xml`, `client/pom.xml`, `MainController.java`):** dodano integrację z natywnym Windows Desktop Window Manager (`dwmapi.dll` przez `JNA 5.15.0`, atrybuty `DWMWA_USE_IMMERSIVE_DARK_MODE`, `DWMWA_CAPTION_COLOR`, `DWMWA_TEXT_COLOR`). Pasek tytułu głównego okna i wszystkich okien dialogowych automatycznie dopasowuje się do aktywnego motywu (ciemny `#20212B` w trybie ciemnym, jasny `#FFFFFF` w motywie Jasny PK), zachowując natywne ramki Windows i przyciski sterowania oknem.
+- **Trwały czat ogólny i czat na żywo w każdej aukcji (`V005__chat_messages.sql`, `Models.java`, `ChatService.java`, `Dispatcher.java`, `ServerApp.java`):**
+  - dodano migrację Flyway `V005__chat_messages.sql` z tabelą `chat_message` (opcjonalny klucz obcy `auction_id REFERENCES auction(id) ON DELETE CASCADE` rozróżniający czat ogólny od czatu konkretnej aukcji, ograniczenie długości 1–500 znaków i indeksy częściowe),
+  - dodano komendy protokołu `SEND_CHAT` i `GET_CHAT` oraz zdarzenie push `CHAT_MESSAGE` rozsyłane w czasie rzeczywistym (globalnie do zalogowanych użytkowników lub do obserwatorów danej aukcji), z ochroną przed spamem (limit 20 wiadomości / 15 s na użytkownika) i weryfikacją widoczności szkiców.
+- **Interfejs czatu i selektor emotek (`ChatPanel.java`, `ClientGateway.java`, `main.fxml`, `app.css`, `MainController.java`):**
+  - dodano zakładkę **Czat** w menu bocznym (z dynamicznym licznikiem nieprzeczytanych wiadomości `Czat (N)` podczas pobytu na innych ekranach) oraz wbudowany panel **Czat aukcji na żywo** w widoku szczegółów każdej aukcji,
+  - dodano rozwijany panel **32 emotek** (`😊`) wstawianych w miejsce kursora w polu tekstowym, pełną obsługę Unicode/UTF-8 (`Segoe UI Emoji`), kolorowe awatary, dymki wiadomości własnych/innych, znacznik `ADMIN` oraz style dopasowane do obu motywów (ciemnego i Jasnego PK).
+
+---
+
+## 6. Zakres zmodyfikowanych plików
 
 | Plik | Najważniejsze zmiany |
 |---|---|
+| `pom.xml`, `client/pom.xml` | Zależność `net.java.dev.jna:jna:5.15.0` dla natywnego paska tytułu okna Windows |
+| `common/src/main/java/pl/edu/bidroom/common/Models.java` | Rekord domenowy `ChatMessage` (czat ogólny i aukcyjny) |
 | `common/src/main/java/pl/edu/bidroom/common/LanDiscovery.java` | Automatyczne wykrywanie serwera w sieci lokalnej (UDP `5002`) i klasyfikacja adresów prywatnych LAN |
 | `common/src/main/java/pl/edu/bidroom/common/RpcConnection.java` | Dopuszczony tryb lokalny w prywatnej sieci LAN przy zachowaniu obowiązkowego TLS dla adresów publicznych |
+| `server/src/main/resources/db/migration/V005__chat_messages.sql` | Migracja Flyway tworząca tabelę `chat_message` z indeksami dla czatu globalnego i aukcyjnego |
+| `server/src/main/java/pl/edu/bidroom/server/service/ChatService.java` | Zapis historii czatu w PostgreSQL, walidacja, rate-limiting oraz sprawdzanie uprawnień do aukcji |
+| `server/src/main/java/pl/edu/bidroom/server/transport/Dispatcher.java` | Obsługa operacji `SEND_CHAT` i `GET_CHAT` |
 | `server/src/main/java/pl/edu/bidroom/server/ServerConfig.java` | Walidacja profilu `local` na adresach prywatnych LAN i `0.0.0.0` (bez zmian dla `production` i publicznych IP) |
-| `server/src/main/java/pl/edu/bidroom/server/ServerApp.java` | Lekki responder UDP LAN (`ExecutorService`, wątek wirtualny) aktywny wyłącznie w trybie lokalnym LAN |
+| `server/src/main/java/pl/edu/bidroom/server/ServerApp.java` | Responder UDP LAN (`ExecutorService`, wątek wirtualny) oraz rozgłaszanie zdarzeń `CHAT_MESSAGE` w czasie rzeczywistym |
 | `scripts/launch.ps1`, `assert-server.ps1`, `start-client.ps1` | Domyślny nasłuch LAN na serwerze, wypisywanie lokalnych IP oraz automatyczne wykrywanie serwera przez klienta |
-| `client/src/main/resources/ui/main.fxml` | Pływający pasek `#messageBar` poza `topbar`, `vbarPolicy="ALWAYS"` na `#scroll` |
-| `client/src/main/resources/ui/app.css` | Style jasnego motywu PK (menu boczne, przełączniki, logowanie), `.status-toast`, `.mono-timer`, styl paska przewijania i kart Areny |
+| `client/src/main/java/pl/edu/bidroom/client/ClientGateway.java` | Kolejka zdarzeń `CHAT_MESSAGE`, metody `sendChat`, `loadChat`, `pollChatMessages` |
+| `client/src/main/java/pl/edu/bidroom/client/ui/WindowTitleBar.java` | Natywne ciemne/jasne stylowanie paska tytułu Windows przez DWM API (okno główne i dialogi) |
+| `client/src/main/java/pl/edu/bidroom/client/ui/ChatPanel.java` | Komponent czatu na żywo z dymkami, awatarami, przewijaniem i rozwijaną paletą 32 emotek |
+| `client/src/main/resources/ui/main.fxml` | Pływający pasek `#messageBar` poza `topbar`, `vbarPolicy="ALWAYS"` na `#scroll`, przycisk zakładki `#chatNav` (**Czat**) |
+| `client/src/main/resources/ui/app.css` | Style jasnego motywu PK, `.status-toast`, `.mono-timer`, styl paska przewijania, kart Areny oraz panelu czatu i palety emotek |
 | `client/src/main/java/pl/edu/bidroom/client/ui/ArenaView.java` | Siatka `GridPane`, poziome karty z dużym zdjęciem i lightboxem, aktualizacja w miejscu (`syncAuctions`), eliminacja zbędnych zmian CSS |
 | `client/src/main/java/pl/edu/bidroom/client/ui/ShopLookbook.java` | Pełnoszerokościowy baner z płynnym przesuwaniem obrazu (pan), crossfade, pauzą ruchu i podglądem pełnoekranowym |
 | `client/src/main/java/pl/edu/bidroom/client/ui/PhotoViews.java` | Cache zdekodowanych grafik `Image`, responsywne skalowanie, `detectStudioTrim` dla białych marginesów studyjnych |
-| `client/src/main/java/pl/edu/bidroom/client/ui/MainController.java` | Cache zakładek, przycisk `← Powrót`, skróty klawiszowe, płynny scroll, live-search (280 ms), klikalne karty, proporcje zdjęć, ograniczenie przerysowań w `tick()` |
+| `client/src/main/java/pl/edu/bidroom/client/ui/MainController.java` | Zakładka Czat z licznikiem nieprzeczytanych, czat na żywo w szczegółach aukcji, synchronizacja ciemnego paska DWM, cache zakładek, przycisk `← Powrót`, skróty klawiszowe, live-search i płynny scroll |
 | `client/src/main/java/pl/edu/bidroom/client/ui/OutbidToast.java` | Płynne pojawianie się powiadomień (fade-in) |
 | `client/src/main/java/pl/edu/bidroom/client/ui/WinNotifications.java` | Płynne pojawianie się powiadomień o wygranej (fade-in) |
-| `client/src/test/java/pl/edu/bidroom/client/GuiSmoke.java` | Rozszerzenie testu GUI o zrzut `02c-arena.png` oraz asercję zerowego przesunięcia pionowego i poziomego przy wejściu do Areny |
+| `server/src/test/java/pl/edu/bidroom/server/ServerIT.java` | Test integracyjny czatu ogólnego, czatu aukcji, broadcastu na żywo, UTF-8/emotek oraz blokady dostępu do szkiców |
+| `client/src/test/java/pl/edu/bidroom/client/GuiSmoke.java` | Testy GUI zrzutów `02c-arena.png` (asercja zerowego skoku układu), `02d-czat.png` (wysyłanie wiadomości z emotką) oraz obecności czatu w szczegółach aukcji |
 | `common/.../LanDiscoveryTest.java`, `server/.../ServerConfigTest.java` | Testy jednostkowe wykrywania UDP LAN oraz egzekwowania TLS dla profilu produkcyjnego i adresów publicznych |
 
 ---
 
-## 6. Weryfikacja
+## 7. Weryfikacja
 
-- **Budowanie i testy jednostkowe:** `scripts/build-project.ps1` (`./mvnw.cmd -B -ntp clean package`) — `BUILD SUCCESS` dla wszystkich 5 modułów (`bidroom`, `common`, `server`, `client`, `loadtest`), wszystkie testy jednostkowe zaliczone.
-- **Testy GUI i layoutu:** `scripts/test-gui.ps1 -LayoutScales` — wynik `GUI_SMOKE_PASSED` dla wszystkich trzech skal DPI (`100%`, `125%`, `150%`), w tym pozytywna weryfikacja braku przesunięcia układu przy wejściu do zakładki **Arena (2–4)** oraz przegląd wygenerowanych zrzutów ekranu.
+- **Budowanie i testy jednostkowe:** `scripts/build-project.ps1` (`./mvnw.cmd -B -ntp clean package`) — `BUILD SUCCESS` dla wszystkich 5 modułów (`bidroom`, `common`, `server`, `client`, `loadtest`), wszystkie testy jednostkowe zaliczone (18 testów).
+- **Testy integracyjne PostgreSQL i TLS:** `scripts/test.ps1 -Integration` — `BUILD SUCCESS`, 32 testy integracyjne (`ServerIT` + `TlsIT`, w tym migracja `V005` oraz test czatu z emotkami) zakończone bez błędów.
+- **Testy GUI i layoutu:** `scripts/test-gui.ps1 -LayoutScales` — wynik `GUI_SMOKE_PASSED` dla wszystkich trzech skal DPI (`100%`, `125%`, `150%`), w tym pozytywna weryfikacja braku przesunięcia układu przy wejściu do zakładki **Arena (2–4)**, wysyłania wiadomości na czacie z paletą emotek oraz przegląd zrzutów ekranu.

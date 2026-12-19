@@ -595,3 +595,104 @@
 .light-theme .content-scroll > .scroll-bar:vertical .thumb:hover {
     -fx-background-color: #5E7694CC;
 }
+
+/* --- Live user & auction chat + emoji picker --- */
+.chat-panel { -fx-padding: 16; }
+.chat-scroll, .chat-scroll > .viewport {
+    -fx-background-color: -room-nav;
+    -fx-background-radius: 10;
+}
+.chat-scroll {
+    -fx-border-color: -room-border;
+    -fx-border-radius: 10;
+    -fx-border-width: 1;
+    -fx-padding: 2;
+}
+.chat-messages { -fx-padding: 12; }
+.chat-empty {
+    -fx-text-fill: -room-muted;
+    -fx-font-size: 13px;
+    -fx-font-family: "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol";
+    -fx-padding: 14 4;
+}
+.chat-bubble {
+    -fx-padding: 8 12;
+    -fx-background-radius: 12;
+    -fx-border-radius: 12;
+    -fx-border-width: 1;
+}
+.chat-bubble-other {
+    -fx-background-color: -room-card;
+    -fx-border-color: -room-border;
+}
+.chat-bubble-own {
+    -fx-background-color: #2E3552;
+    -fx-border-color: #526190;
+}
+.chat-sender { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -room-cyan; }
+.chat-bubble-own .chat-sender { -fx-text-fill: -room-mint; }
+.chat-time { -fx-font-size: 11px; -fx-text-fill: -room-muted; }
+.chat-admin-badge {
+    -fx-font-size: 10px;
+    -fx-font-weight: bold;
+    -fx-padding: 1 5;
+    -fx-background-radius: 5;
+    -fx-background-color: #4B2C45;
+    -fx-text-fill: -room-pink;
+}
+.chat-body {
+    -fx-font-family: "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol";
+    -fx-font-size: 14px;
+    -fx-text-fill: -room-text;
+}
+.chat-input {
+    -fx-font-family: "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol";
+    -fx-font-size: 14px;
+}
+.toggle-button.chat-emoji-toggle {
+    -fx-font-family: "Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI";
+    -fx-font-size: 16px;
+    -fx-padding: 5 10;
+    -fx-min-width: 40;
+}
+.emoji-tray {
+    -fx-padding: 8 10;
+    -fx-background-color: -room-nav;
+    -fx-background-radius: 10;
+    -fx-border-color: -room-border;
+    -fx-border-radius: 10;
+    -fx-border-width: 1;
+}
+.button.emoji-button {
+    -fx-font-family: "Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI";
+    -fx-font-size: 16px;
+    -fx-font-weight: normal;
+    -fx-padding: 0;
+    -fx-alignment: CENTER;
+    -fx-min-width: 36;
+    -fx-pref-width: 36;
+    -fx-max-width: 36;
+    -fx-min-height: 32;
+    -fx-pref-height: 32;
+    -fx-background-radius: 7;
+    -fx-border-radius: 7;
+}
+.light-theme .chat-scroll, .light-theme .chat-scroll > .viewport, .light-theme .emoji-tray {
+    -fx-background-color: #F6F9FC;
+}
+.light-theme .chat-bubble-other {
+    -fx-background-color: #FFFFFF;
+    -fx-border-color: -room-border;
+}
+.light-theme .chat-bubble-own {
+    -fx-background-color: #E2EEF9;
+    -fx-border-color: #9DC1E4;
+}
+.light-theme .chat-admin-badge {
+    -fx-background-color: #FBE4E8;
+    -fx-text-fill: #B81F66;
+}
+.light-theme .toggle-button.chat-emoji-toggle:selected {
+    -fx-background-color: #D7E7F8;
+    -fx-border-color: #003571;
+}

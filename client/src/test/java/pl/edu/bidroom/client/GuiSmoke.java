@@ -104,11 +104,22 @@ public final class GuiSmoke {
             if(Math.abs(scrollYAfter-scrollYBefore)>1.0)throw new AssertionError("Wejście do Areny przesunęło układ w pionie: "+scrollYBefore+" -> "+scrollYAfter);
             if(Math.abs(scrollWAfter-scrollWBefore)>1.0)throw new AssertionError("Wejście do Areny przesunęło szerokość widoku: "+scrollWBefore+" -> "+scrollWAfter);
             screenshot("02c-arena.png");
+            fx(()->{((Button)scene.lookup("#chatNav")).fire();return null;});
+            waitUntil(()->nodeExists("#globalChatPanel")&&nodeExists("#globalChatInput"),10);
+            fx(()->{
+                ((ToggleButton)scene.lookup("#globalChatEmoji")).fire();
+                ((TextField)scene.lookup("#globalChatInput")).setText("Test czatu 🔥");
+                ((Button)scene.lookup("#globalChatSend")).fire();
+                return null;
+            });
+            waitUntil(()->checkLabel("Test czatu 🔥"),10);
+            TimeUnit.MILLISECONDS.sleep(200);
+            screenshot("02d-czat.png");
             fx(()->{((Button)scene.lookup("#activeNav")).fire();return null;});
             auction = publishTestAuction();
             waitUntil(()->nodeExists("#auction-"+auction),10);
             fx(()->{Node card=scene.lookup("#auction-"+auction);((Button)card.lookup(".button")).fire();return null;});
-            waitUntil(()->nodeExists("#bidSubmit"),10);TimeUnit.MILLISECONDS.sleep(300);screenshot("03-aukcja.png");
+            waitUntil(()->nodeExists("#bidSubmit")&&nodeExists("#auctionChatPanel"),10);TimeUnit.MILLISECONDS.sleep(300);screenshot("03-aukcja.png");
             if(Boolean.getBoolean("bidroom.layoutOnly")) {
                 var layout=fx(()->Map.of("outputScale",stage.getOutputScaleX(),"sceneWidth",scene.getWidth(),"sceneHeight",scene.getHeight(),"physicalTarget","1366x768","bidButtonPresent",scene.lookup("#bidSubmit")!=null));
                 if(System.getenv("BIDROOM_BOOTSTRAP_ADMIN_PASSWORD")!=null) {

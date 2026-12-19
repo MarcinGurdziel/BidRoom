@@ -28,6 +28,7 @@ public final class ClientGateway implements AutoCloseable {
     private final ConcurrentHashMap<UUID, Integer> arenaWatchers = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<JsonNode> outbidQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<JsonNode> ownerEndedQueue = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<ChatMessage> chatQueue = new ConcurrentLinkedQueue<>();
     private volatile boolean winNoticesSupported;
     private final AtomicReference<String> notice=new AtomicReference<>();
     private record ServerClock(Instant time,long nano) { }
@@ -79,9 +80,15 @@ public final class ClientGateway implements AutoCloseable {
             }
             case "OUTBID" -> { if(outbidQueue.size()<8)outbidQueue.offer(frame.payload()); }
             case "OWNER_AUCTION_ENDED" -> { if(ownerEndedQueue.size()<8)ownerEndedQueue.offer(frame.payload()); }
+            case "CHAT_MESSAGE" -> {
+                if(chatQueue.size()<128) {
+                    try { chatQueue.offer(Json.read(frame.payload(),ChatMessage.class)); }
+                    catch(Exception ignored) { }
+                }
+            }
             case "CATALOG_INVALIDATED" -> catalogDirty.set(true);
             case "WIN_AVAILABLE" -> winDirty.set(true);
-            case "SESSION_REVOKED" -> { token=null;user=null;arenaSubscriptions.clear();arenaSnapshots.clear();arenaWatchers.clear();notice.set("Sesja została zakończona przez serwer."); }
+            case "SESSION_REVOKED" -> { token=null;user=null;arenaSubscriptions.clear();arenaSnapshots.clear();arenaWatchers.clear();chatQueue.clear();notice.set("Sesja została zakończona przez serwer."); }
             default -> { }
         }
         clock=new ServerClock(frame.serverTime(),System.nanoTime());
@@ -140,7 +147,7 @@ public final class ClientGateway implements AutoCloseable {
         Wire result=c.request(operation,body);
         if(!Set.of("CREATE_DRAFT","UPDATE_DRAFT","PUBLISH_AUCTION","CANCEL_AUCTION","PLACE_BID","ADMIN_CREATE_USER","ADMIN_SET_USER_STATUS").contains(operation))synchronizeClock(result);
         if(!Boolean.TRUE.equals(result.ok())&&Set.of("SESSION_EXPIRED","ACCOUNT_DISABLED","AUTH_REQUIRED").contains(result.error().code())) { token=null;user=null; }
-        if(!Set.of("PING","LOG_BATCH","GET_BIDS","LIST_AUCTIONS","GET_AUCTION","GET_PHOTO","GET_PHOTO_CHUNK","PHOTO_CHUNK","ADMIN_SERVER_STATS","GET_REPORT_STATUS","GET_WIN_NOTICE","GET_USER_STATS","GET_AUCTION_OUTCOME","ADMIN_GET_AUDIT").contains(operation))logs.append("INFO","COMMAND_RESULT",operation+": "+(Boolean.TRUE.equals(result.ok())?"OK":result.error().code()),null,result.requestId());
+        if(!Set.of("PING","LOG_BATCH","GET_BIDS","LIST_AUCTIONS","GET_AUCTION","GET_PHOTO","GET_PHOTO_CHUNK","PHOTO_CHUNK","ADMIN_SERVER_STATS","GET_REPORT_STATUS","GET_WIN_NOTICE","GET_USER_STATS","GET_AUCTION_OUTCOME","ADMIN_GET_AUDIT","GET_CHAT","SEND_CHAT").contains(operation))logs.append("INFO","COMMAND_RESULT",operation+": "+(Boolean.TRUE.equals(result.ok())?"OK":result.error().code()),null,result.requestId());
         return result.checked();
     }
     public User login(String login,String password) throws Exception {
@@ -150,7 +157,7 @@ public final class ClientGateway implements AutoCloseable {
     }
     public void register(String login,String display,String password) throws IOException { request("REGISTER",new Registration(login,display,password)); }
     public void logout() throws IOException {
-        authLock.lock();try { try { request("LOGOUT",Map.of()); }finally { token=null;user=null;observed=null;latestSnapshot.set(null);watchers.set(0);arenaSubscriptions.clear();arenaSnapshots.clear();arenaWatchers.clear();outbidQueue.clear();ownerEndedQueue.clear(); } }finally { authLock.unlock(); }
+        authLock.lock();try { try { request("LOGOUT",Map.of()); }finally { token=null;user=null;observed=null;latestSnapshot.set(null);watchers.set(0);arenaSubscriptions.clear();arenaSnapshots.clear();arenaWatchers.clear();outbidQueue.clear();ownerEndedQueue.clear();chatQueue.clear(); } }finally { authLock.unlock(); }
     }
     public Auction subscribe(UUID id) throws IOException {
         if(!arenaSubscriptions.isEmpty()) unsubscribeArenaNow();
@@ -221,6 +228,28 @@ public final class ClientGateway implements AutoCloseable {
     public int watchers() { return watchers.get(); }
     public JsonNode pollOutbid() { return outbidQueue.poll(); }
     public JsonNode pollOwnerEnded() { return ownerEndedQueue.poll(); }
+    public List<ChatMessage> pollChatMessages() {
+        if (chatQueue.isEmpty()) return List.of();
+        List<ChatMessage> drained = new ArrayList<>();
+        ChatMessage next;
+        while ((next = chatQueue.poll()) != null) drained.add(next);
+        return drained;
+    }
+    public ChatMessage sendChat(UUID auctionId, String body) throws IOException {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        if (auctionId != null) payload.put("auctionId", auctionId);
+        payload.put("body", body);
+        return Json.read(request("SEND_CHAT", payload), ChatMessage.class);
+    }
+    public List<ChatMessage> loadChat(UUID auctionId, int limit) throws IOException {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        if (auctionId != null) payload.put("auctionId", auctionId);
+        payload.put("limit", limit);
+        JsonNode res = request("GET_CHAT", payload);
+        List<ChatMessage> items = new ArrayList<>();
+        for (JsonNode n : res.path("items")) items.add(Json.read(n, ChatMessage.class));
+        return items;
+    }
     public boolean winNoticesSupported() { return winNoticesSupported; }
     public boolean pollWinDirty() { return winDirty.getAndSet(false); }
 

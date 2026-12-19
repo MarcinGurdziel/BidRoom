@@ -12,14 +12,17 @@ import static pl.edu.bidroom.common.BusinessException.require;
 
 public final class Dispatcher {
     private final Database db;private final AuthService auth;private final AuctionService auctions;private final CommandService commands;private final LogService logs;private final ReportService reports;private final Clock clock;private final ServerConfig config;
-    private final PhotoService photos;private final Metrics metrics;private final java.util.function.Consumer<UUID> watcherNotifier;
+    private final PhotoService photos;private final ChatService chat;private final Metrics metrics;private final java.util.function.Consumer<UUID> watcherNotifier;
     @FunctionalInterface public interface Metrics {Object get() throws Exception;}
     private final RateLimiter limiter=new RateLimiter();
     public Dispatcher(Database db,AuthService auth,AuctionService auctions,CommandService commands,LogService logs,ReportService reports,PhotoService photos,Clock clock,ServerConfig config,Metrics metrics) {
         this(db,auth,auctions,commands,logs,reports,photos,clock,config,metrics,id->{});
     }
     public Dispatcher(Database db,AuthService auth,AuctionService auctions,CommandService commands,LogService logs,ReportService reports,PhotoService photos,Clock clock,ServerConfig config,Metrics metrics,java.util.function.Consumer<UUID> watcherNotifier) {
-        this.db=db;this.auth=auth;this.auctions=auctions;this.commands=commands;this.logs=logs;this.reports=reports;this.clock=clock;this.config=config;this.photos=photos;this.metrics=metrics;this.watcherNotifier=watcherNotifier;
+        this(db,auth,auctions,commands,logs,reports,photos,null,clock,config,metrics,watcherNotifier);
+    }
+    public Dispatcher(Database db,AuthService auth,AuctionService auctions,CommandService commands,LogService logs,ReportService reports,PhotoService photos,ChatService chat,Clock clock,ServerConfig config,Metrics metrics,java.util.function.Consumer<UUID> watcherNotifier) {
+        this.db=db;this.auth=auth;this.auctions=auctions;this.commands=commands;this.logs=logs;this.reports=reports;this.clock=clock;this.config=config;this.photos=photos;this.chat=chat;this.metrics=metrics;this.watcherNotifier=watcherNotifier;
     }
     public Wire dispatch(ClientSessionHandler session,Wire request) throws Exception {
         UUID id=request.requestId();require(id!=null&&"REQUEST".equals(request.kind())&&request.operation()!=null,"BAD_REQUEST","Niepoprawna koperta.");
@@ -148,6 +151,14 @@ public final class Dispatcher {
             case "GET_REPORT_STATUS" -> { return ok(id,reports.status(user,uuid(p,"auctionId"))); }
             case "EXPORT_REPORT_START" -> { return ok(id,reports.start(user,uuid(p,"auctionId"))); }
             case "EXPORT_REPORT_CHUNK" -> { return ok(id,reports.chunk(user,uuid(p,"reportId"),number(p,"offset",0,Long.MAX_VALUE,0))); }
+            case "SEND_CHAT" -> {
+                require(chat!=null,"UNSUPPORTED","Czat nie jest aktywny.");
+                return ok(id,chat.send(user,optionalUuid(p,"auctionId"),string(p,"body",500)));
+            }
+            case "GET_CHAT" -> {
+                require(chat!=null,"UNSUPPORTED","Czat nie jest aktywny.");
+                return ok(id,Map.of("items",chat.history(user,optionalUuid(p,"auctionId"),pageSize(p,60))));
+            }
             default -> throw new BusinessException("BAD_REQUEST","Nieznane polecenie.");
         }
     }
@@ -167,6 +178,12 @@ public final class Dispatcher {
     }
     private Wire ok(UUID id,Object body) { return Wire.success(id,clock.instant(),body); }
     public static UUID uuid(JsonNode p,String name) { try { return UUID.fromString(string(p,name,36)); }catch(IllegalArgumentException e) { throw new BusinessException("BAD_REQUEST","Nieprawidłowy identyfikator."); } }
+    private static UUID optionalUuid(JsonNode p,String name) {
+        if(!p.hasNonNull(name)) return null;
+        String raw=string(p,name,36);
+        if(raw.isBlank()) return null;
+        try { return UUID.fromString(raw); }catch(IllegalArgumentException e) { throw new BusinessException("BAD_REQUEST","Nieprawidłowy identyfikator."); }
+    }
     private static String string(JsonNode p,String name,int max) { JsonNode n=p.get(name);require(n!=null&&n.isTextual()&&n.textValue().length()<=max,"BAD_REQUEST","Nieprawidłowe pole: "+name);return n.textValue(); }
     private static String optional(JsonNode p,String name,String fallback,int max) { return p.hasNonNull(name)?string(p,name,max):fallback; }
     private static long number(JsonNode p,String name,long min,long max,long fallback) { if(!p.has(name))return fallback;JsonNode n=p.get(name);require(n.isIntegralNumber()&&n.canConvertToLong()&&n.longValue()>=min&&n.longValue()<=max,"BAD_REQUEST","Nieprawidłowe pole: "+name);return n.longValue(); }
