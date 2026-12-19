@@ -1,4 +1,4 @@
-﻿param([ValidateSet('Start','Server','Client','Stop')][string]$Action='Start')
+﻿param([ValidateSet('Start','Server','Client','Stop')][string]$Action='Start',[switch]$Interactive)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/env.ps1"
 
@@ -60,52 +60,74 @@ if($Action -eq 'Client') {
 if($Action -eq 'Stop') {
     & "$PSScriptRoot/stop-server.ps1"
     & "$PSScriptRoot/stop-db.ps1"
-    Write-Output 'Zatrzymano usługi BidRoom. Okno klienta można zamknąć osobno.'
+    Write-Output 'Zatrzymano uslugi BidRoom. Okno klienta mozna zamknac osobno.'
     return
 }
+
 & "$PSScriptRoot/start-db.ps1"
 Import-BidRoomSecrets
 if ([string]::IsNullOrWhiteSpace($env:BIDROOM_BIND_HOST)) { $env:BIDROOM_BIND_HOST = '0.0.0.0' }
-$serverIdFile=Join-Path $env:BIDROOM_DATA_DIR 'server.pid'
-$running=$false
-if(Test-Path -LiteralPath $serverIdFile) {
-    $savedId=[int](Get-Content -LiteralPath $serverIdFile)
-    $process=Get-Process -Id $savedId -ErrorAction SilentlyContinue
-    if($process -and $process.ProcessName -eq 'java') {
-        $information=Get-CimInstance Win32_Process -Filter "ProcessId=$savedId"
-        $running=$information.CommandLine.Contains($env:BIDROOM_DATA_DIR)
+
+# Always cleanly stop any previous BidRoom server before starting a fresh instance.
+& "$PSScriptRoot/stop-server.ps1" -Quiet
+
+if ($Interactive -and $Action -eq 'Server') {
+    & "$PSScriptRoot/start-server.ps1" -ParentPid $PID
+    & "$PSScriptRoot/assert-server.ps1" -ExpectedVersion '1.4.0' -RequireDirectChat
+    $pidFile = Join-Path $env:BIDROOM_DATA_DIR 'server.pid'
+    $serverPid = [int](Get-Content -LiteralPath $pidFile | Select-Object -First 1)
+    $lanIps = Get-LanIpv4Addresses
+    Write-Output ''
+    Write-Output '===================================================================='
+    Write-Output "SERWER BIDROOM GOTOWY (1.4.0)  |  PID: $serverPid"
+    Write-Output 'Lokalnie: 127.0.0.1:5001'
+    if ($lanIps.Count -gt 0) {
+        Write-Output ('Siec lokalna (Wi-Fi/LAN/hotspot): ' + (($lanIps | ForEach-Object { "${_}:5001" }) -join ', '))
+        Write-Output 'Automatyczne wykrywanie w sieci: WLACZONE'
     }
-}
-if($running) {
-    $builtJar = Join-Path $ProjectRoot 'server/target/server-1.4.0.jar'
-    if (Test-Path -LiteralPath $builtJar) {
-        $jarTime = (Get-Item -LiteralPath $builtJar).LastWriteTime
-        if ($jarTime -gt $process.StartTime) {
-            Write-Output 'Wykryto nowsza kompilacje serwera BidRoom — restartuje serwer...'
-            & "$PSScriptRoot/stop-server.ps1"
-            $running = $false
+    Write-Output '===================================================================='
+    Write-Output 'Mozesz teraz uruchomic 2-Start-klienta.cmd na tym lub innym komputerze.'
+    Write-Output ''
+    Write-Output 'Aby ZATRZYMAC serwer:'
+    Write-Output '  - zamknij to okno [X], LUB'
+    Write-Output '  - nacisnij klawisz Q albo Ctrl+C w tym oknie'
+    Write-Output '===================================================================='
+    $stopRequested = $false
+    try {
+        while (Get-Process -Id $serverPid -ErrorAction SilentlyContinue) {
+            if (![Console]::IsInputRedirected -and [Console]::KeyAvailable) {
+                $key = [Console]::ReadKey($true)
+                if ($key.Key -eq [ConsoleKey]::Q -or $key.Key -eq [ConsoleKey]::Escape) {
+                    $stopRequested = $true
+                    break
+                }
+            }
+            Start-Sleep -Milliseconds 200
+        }
+    } finally {
+        if (Get-Process -Id $serverPid -ErrorAction SilentlyContinue) {
+            Write-Output ''
+            Write-Output 'Zatrzymywanie serwera BidRoom...'
+            $stopFile = Join-Path $env:BIDROOM_DATA_DIR 'stop.signal'
+            New-Item -ItemType File -Force -Path $stopFile | Out-Null
+            Wait-Process -Id $serverPid -Timeout 10 -ErrorAction SilentlyContinue
+            if (Get-Process -Id $serverPid -ErrorAction SilentlyContinue) {
+                Stop-Process -Id $serverPid -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item -LiteralPath $stopFile -Force -ErrorAction SilentlyContinue
+            $saved = Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($saved -eq "$serverPid") { Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue }
+            Write-Output 'Serwer BidRoom zostal zatrzymany.'
+        } elseif (!$stopRequested) {
+            Write-Output ''
+            Write-Output 'Serwer BidRoom zostal zatrzymany.'
         }
     }
+    return
 }
-if($running) {
-    try { & "$PSScriptRoot/assert-server.ps1" -ExpectedVersion '1.4.0' -RequireDirectChat }
-    catch {
-        Write-Output 'Wykryto starsza wersje serwera BidRoom — restartuje do aktualnej wersji 1.4.0...'
-        & "$PSScriptRoot/stop-server.ps1"
-        $running=$false
-    }
-}
-if ($running -and $env:BIDROOM_BIND_HOST -eq '0.0.0.0') {
-    $listeningLan = Get-NetTCPConnection -LocalPort 5001 -State Listen -ErrorAction SilentlyContinue |
-        Where-Object { $_.LocalAddress -eq '0.0.0.0' -or $_.LocalAddress -eq '::' }
-    if (!$listeningLan) {
-        Write-Output 'Wykryto serwer nasluchujacy tylko na 127.0.0.1 — restartuje z obsluga sieci lokalnej (LAN)...'
-        & "$PSScriptRoot/stop-server.ps1"
-        $running = $false
-    }
-}
-if(!$running){& "$PSScriptRoot/start-server.ps1"}
-& "$PSScriptRoot/assert-server.ps1" -ExpectedVersion '1.4.0'
+
+& "$PSScriptRoot/start-server.ps1"
+& "$PSScriptRoot/assert-server.ps1" -ExpectedVersion '1.4.0' -RequireDirectChat
 $lanIps = Get-LanIpv4Addresses
 Write-Output 'SERWER GOTOWY (1.4.0). PostgreSQL i serwer BidRoom dzialaja.'
 Write-Output 'Lokalnie: 127.0.0.1:5001'
