@@ -31,16 +31,18 @@ import java.util.function.*;
 
 public final class MainController {
     @FXML private StackPane root;
-    @FXML private VBox sidebar,content;
+    @FXML private VBox sidebar,content,rightChatHost;
     @FXML private HBox messageBar;
     @FXML private ScrollPane scroll,sidebarPane;
     @FXML private Label screenTitle,userName,connectionLabel,message;
     @FXML private Button activeNav,arenaNav,scheduledNav,biddingNav,wonNav,mineNav,historyNav,chatNav,adminNav,logoutButton;
-    @FXML private ToggleButton themeToggle,soundToggle;
+    @FXML private ToggleButton themeToggle,soundToggle,chatDockToggle;
     private PhotoViews photos;private ClientGateway gateway;private Stage stage;private Timeline ticker;private Long visibleUser;
     private ShopLookbook lookbook;
     private ArenaView arenaView;
     private ChatRoomView chatRoomView;
+    private RightChatDock rightChatDock;
+    private Boolean chatDockUserPref;
     private ChatPanel auctionChat;
     private int unreadGlobalChat;
     private final Map<Long,Integer> unreadDirectChat = new HashMap<>();
@@ -124,6 +126,18 @@ public final class MainController {
         logoutButton.managedProperty().bind(logoutButton.visibleProperty());
         adminNav.managedProperty().bind(adminNav.visibleProperty());
         userName.managedProperty().bind(userName.visibleProperty());
+        if (chatDockToggle != null) chatDockToggle.managedProperty().bind(chatDockToggle.visibleProperty());
+        if (rightChatHost != null) {
+            rightChatDock = new RightChatDock(gateway, this::message, this::openDirectChatFromDock, this::closeChatDock);
+            VBox.setVgrow(rightChatDock, Priority.ALWAYS);
+            rightChatHost.getChildren().setAll(rightChatDock);
+        }
+        root.sceneProperty().addListener((o, oldScene, newScene) -> {
+            if (newScene != null) {
+                newScene.widthProperty().addListener((wo, oldW, newW) -> syncRightChatDock());
+                Platform.runLater(this::syncRightChatDock);
+            }
+        });
         installSmoothScroll();
         installKeyboardShortcuts();
         if (stage != null) {
@@ -189,6 +203,7 @@ public final class MainController {
                     else if (view.equals("arena") && arenaView != null) loadArena();
                     else if (view.equals("chat") && chatRoomView != null) chatRoomView.refreshAll();
                     else if (view.equals("detail") && selected != null) openAuction(selected.auctionId());
+                    if (isRightChatDockVisible() && rightChatDock != null) rightChatDock.reload();
                     event.consume();
                 }
             });
@@ -289,10 +304,99 @@ public final class MainController {
     }
 
     private void updateChatNavBadge() {
-        int total = unreadGlobalChat + unreadDirectChat.values().stream().mapToInt(Integer::intValue).sum();
+        int directUnread = unreadDirectChat.values().stream().mapToInt(Integer::intValue).sum();
+        int total = unreadGlobalChat + directUnread;
         String text = total > 0 ? "Czat (" + (total > 99 ? "99+" : total) + ")" : "Czat";
         if (chatNav != null && !text.equals(chatNav.getText())) chatNav.setText(text);
         if (chatRoomView != null) chatRoomView.syncUnread(unreadGlobalChat, unreadDirectChat);
+        if (rightChatDock != null) rightChatDock.syncUnreadDirectCount(directUnread);
+        if (chatDockToggle != null) {
+            boolean open = isRightChatDockVisible();
+            String dockText = !open && total > 0 ? "Czat (" + (total > 99 ? "99+" : total) + ")" : "Czat";
+            if (!dockText.equals(chatDockToggle.getText())) chatDockToggle.setText(dockText);
+            if (chatDockToggle.isSelected() != open) chatDockToggle.setSelected(open);
+        }
+    }
+
+    private boolean isRightChatDockVisible() {
+        return rightChatHost != null && rightChatHost.isVisible();
+    }
+
+    private void syncRightChatDock() {
+        if (rightChatHost == null || rightChatDock == null) return;
+        boolean loggedIn = gateway != null && gateway.user() != null;
+        boolean canShow = loggedIn && !view.equals("login") && !view.equals("chat") && !view.startsWith("admin");
+        double sceneWidth = root.getScene() != null ? root.getScene().getWidth() : 0;
+        boolean shouldShow = canShow && (chatDockUserPref != null ? chatDockUserPref : sceneWidth >= 1120);
+        double dockWidth = sceneWidth >= 1500 ? 336 : 302;
+        if (rightChatHost.getPrefWidth() != dockWidth) {
+            rightChatHost.setMinWidth(dockWidth);
+            rightChatHost.setPrefWidth(dockWidth);
+            rightChatHost.setMaxWidth(dockWidth);
+        }
+        boolean wasVisible = rightChatHost.isVisible();
+        if (wasVisible != shouldShow) {
+            rightChatHost.setVisible(shouldShow);
+            rightChatHost.setManaged(shouldShow);
+        }
+        if (chatDockToggle != null) {
+            chatDockToggle.setVisible(canShow);
+            chatDockToggle.setTooltip(new Tooltip(shouldShow ? "Ukryj boczny czat po prawej" : "Pokaż czat po prawej stronie okna"));
+        }
+        if (shouldShow) {
+            if (view.equals("detail") && selected != null) {
+                rightChatDock.setAuctionContext(selected);
+            } else {
+                rightChatDock.setAuctionContext(null);
+            }
+            if (!wasVisible) rightChatDock.reload();
+            if (rightChatDock.isShowingGlobal() && unreadGlobalChat > 0) {
+                unreadGlobalChat = 0;
+            }
+        }
+        syncDetailInlineAuctionChat();
+        updateChatNavBadge();
+    }
+
+    private void syncDetailInlineAuctionChat() {
+        if (!view.equals("detail") || selected == null) return;
+        boolean dockOpen = isRightChatDockVisible();
+        if (dockOpen) {
+            if (auctionChat != null) {
+                content.getChildren().remove(auctionChat);
+                auctionChat = null;
+            }
+        } else if (auctionChat == null || !selected.auctionId().equals(auctionChat.auctionId())) {
+            if (auctionChat != null) content.getChildren().remove(auctionChat);
+            auctionChat = new ChatPanel(gateway, selected.auctionId(), "Czat aukcji na żywo",
+                "Rozmawiaj na żywo z osobami obserwującymi i licytującymi aukcję #" + selected.auctionNumber() + ".",
+                230, this::message);
+            int insertAt = Math.max(0, content.getChildren().size() - 1);
+            content.getChildren().add(insertAt, auctionChat);
+        }
+    }
+
+    @FXML private void toggleChatDock() {
+        if (chatDockToggle == null) return;
+        chatDockUserPref = chatDockToggle.isSelected();
+        syncRightChatDock();
+    }
+
+    private void closeChatDock() {
+        chatDockUserPref = Boolean.FALSE;
+        syncRightChatDock();
+    }
+
+    private void openDirectChatFromDock() {
+        Long unreadPeer = unreadDirectChat.entrySet().stream()
+            .filter(e -> e.getValue() > 0)
+            .map(Map.Entry::getKey)
+            .findFirst().orElse(null);
+        showChat();
+        if (chatRoomView != null) {
+            if (unreadPeer != null) chatRoomView.selectPeerById(unreadPeer);
+            else chatRoomView.focusUserSearch();
+        }
     }
 
     private void resetChatUnread() {
@@ -309,7 +413,7 @@ public final class MainController {
 
     private void tick() {
         User user=gateway.user();
-        if(user==null&&visibleUser!=null) { visibleUser=null;catalogCache.clear();knownAuctions.clear();arenaIds.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;resetChatUnread();outbidToast.close();showLogin(false); }
+        if(user==null&&visibleUser!=null) { visibleUser=null;catalogCache.clear();knownAuctions.clear();arenaIds.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;chatDockUserPref=null;resetChatUnread();outbidToast.close();showLogin(false); }
         else if(user!=null&&!user.id().equals(visibleUser)) { visibleUser=user.id();catalogCache.clear();knownAuctions.clear();arenaIds.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;resetChatUnread();showCatalog("active"); }
         syncHeader(user);
         wins.tick(user);
@@ -328,19 +432,26 @@ public final class MainController {
             var incomingChat = gateway.pollChatMessages();
             for (ChatMessage cm : incomingChat) {
                 if (cm.auctionId() == null) {
-                    boolean handled = view.equals("chat") && chatRoomView != null && chatRoomView.handleIncoming(cm);
-                    if (!handled && !user.id().equals(cm.senderId())) {
+                    boolean handledInTab = view.equals("chat") && chatRoomView != null && chatRoomView.handleIncoming(cm);
+                    boolean handledInDock = isRightChatDockVisible() && rightChatDock != null && rightChatDock.handleIncoming(cm);
+                    if (!handledInTab && !handledInDock && !user.id().equals(cm.senderId())) {
                         if (cm.recipientId() == null) unreadGlobalChat++;
                         else unreadDirectChat.merge(cm.senderId(), 1, Integer::sum);
                         updateChatNavBadge();
                     }
-                } else if (view.equals("detail") && auctionChat != null && cm.auctionId().equals(auctionChat.auctionId())) {
-                    auctionChat.appendMessage(cm);
+                } else {
+                    if (isRightChatDockVisible() && rightChatDock != null && cm.auctionId().equals(rightChatDock.activeAuctionId())) {
+                        rightChatDock.handleIncoming(cm);
+                    }
+                    if (view.equals("detail") && auctionChat != null && cm.auctionId().equals(auctionChat.auctionId())) {
+                        auctionChat.appendMessage(cm);
+                    }
                 }
             }
         }
         if(view.equals("admin-stats")) monitor.refresh();
         if(view.equals("chat")&&chatRoomView!=null) chatRoomView.syncOnline();
+        if(isRightChatDockVisible()&&rightChatDock!=null) rightChatDock.syncOnline();
         if(view.equals("detail")&&auctionChat!=null) auctionChat.syncOnline();
         if(view.equals("arena")&&arenaView!=null) {
             var arenaUpdates=gateway.pollArenaSnapshots();
@@ -351,6 +462,7 @@ public final class MainController {
         if(online&&!wasOnline) {
             if(selected!=null) offers.refresh();
             if(view.equals("chat")&&chatRoomView!=null) chatRoomView.refreshAll();
+            if(isRightChatDockVisible()&&rightChatDock!=null) rightChatDock.reload();
             if(view.equals("detail")&&auctionChat!=null) auctionChat.reload();
         }
         wasOnline=online;
@@ -393,6 +505,7 @@ public final class MainController {
         selectNav(null);
         message("",false);
         generation++;view="login";selected=null;countdowns.clear();content.getChildren().clear();screenTitle.setText(register?"Załóż konto":"Witaj w BidRoom");
+        syncRightChatDock();
         ImageView emblem=new ImageView(new Image(getClass().getResource("/ui/assets/pk-symbol.png").toExternalForm()));
         emblem.setFitWidth(30);emblem.setFitHeight(30);emblem.setPreserveRatio(true);
         StackPane badge=new StackPane(emblem);badge.getStyleClass().add("institution-mark");
@@ -461,6 +574,7 @@ public final class MainController {
         message("", false);
         screenTitle.setText("Czat użytkowników");
         selectNav(chatNav);
+        syncRightChatDock();
 
         double chatHeight = Math.clamp(scroll.getViewportBounds().getHeight() - 255, 220.0, 440.0);
         chatRoomView = new ChatRoomView(
@@ -511,6 +625,7 @@ public final class MainController {
             case "scheduled" -> scheduledNav;
             default -> activeNav;
         });
+        syncRightChatDock();
 
         if (kind.equals("active")||kind.equals("scheduled")) {
             lookbook = new ShopLookbook(scroll.heightProperty(), this::openPhotoLightbox);
@@ -812,6 +927,7 @@ public final class MainController {
         message("",false);
         screenTitle.setText("Arena na żywo (2–4 aukcje)");
         selectNav(arenaNav);
+        syncRightChatDock();
 
         double initialWidth = Math.max(0, scroll.getViewportBounds().getWidth() - 48);
         arenaView = new ArenaView(
@@ -1064,7 +1180,9 @@ public final class MainController {
             bidChart=new BidChart(a.startingPrice());
             offers=new OfferHistory(gateway,a.auctionId(),MainController::date,bidChart::update);
         }
-        if(auctionChat==null||!a.auctionId().equals(auctionChat.auctionId())) {
+        if(isRightChatDockVisible()) {
+            auctionChat=null;
+        } else if(auctionChat==null||!a.auctionId().equals(auctionChat.auctionId())) {
             auctionChat=new ChatPanel(gateway,a.auctionId(),"Czat aukcji na żywo",
                 "Rozmawiaj na żywo z osobami obserwującymi i licytującymi aukcję #"+a.auctionNumber()+".",
                 230,this::message);
@@ -1104,8 +1222,15 @@ public final class MainController {
         }
         reportStatus=label(a.status().terminal()?"Raport jest zapisywany automatycznie na serwerze…":"Raport powstanie automatycznie po zakończeniu tej aukcji.","subtitle");
         reportReady=false;lastReport=0;
-        if(outcomeCard!=null) content.getChildren().setAll(summary,outcomeCard,bidChart,offers,auctionChat,new VBox(8,actions,reportStatus));
-        else content.getChildren().setAll(summary,bidChart,offers,auctionChat,new VBox(8,actions,reportStatus));
+        List<Node> detailNodes=new ArrayList<>();
+        detailNodes.add(summary);
+        if(outcomeCard!=null) detailNodes.add(outcomeCard);
+        detailNodes.add(bidChart);
+        detailNodes.add(offers);
+        if(auctionChat!=null) detailNodes.add(auctionChat);
+        detailNodes.add(new VBox(8,actions,reportStatus));
+        content.getChildren().setAll(detailNodes);
+        syncRightChatDock();
         updateAuction(a);offers.refresh();
     }
 
@@ -1406,6 +1531,7 @@ public final class MainController {
         gateway.unsubscribeCurrent();
         generation++;view="admin";previousView="admin";selected=null;countdowns.clear();content.getChildren().clear();
         screenTitle.setText("Administracja");stopLookbook();selectNav(adminNav);message("",false);
+        syncRightChatDock();
         Button state=button("Stan serwera",this::serverStats);
         Button auctionsTab=button("Aukcje",this::adminAuctions);auctionsTab.setId("adminAuctions");
         Button accounts=button("Konta",this::users);accounts.setId("adminAccounts");

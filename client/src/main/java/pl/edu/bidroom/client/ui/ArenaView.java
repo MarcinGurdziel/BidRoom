@@ -40,7 +40,7 @@ import java.util.function.Function;
 
 /** Live multi-auction monitor subscribing to up to 4 concurrent auctions over one TCP session. */
 final class ArenaView extends VBox {
-    private static final double TWO_COLUMN_BREAKPOINT = 720;
+    private static final double TWO_COLUMN_BREAKPOINT = 840;
     private static final double GAP = 16;
 
     private final ClientGateway gateway;

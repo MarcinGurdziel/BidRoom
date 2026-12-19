@@ -46,6 +46,7 @@ final class ChatRoomView extends HBox {
 
     private List<ChatPeer> peers = List.of();
     private Long selectedPeerId;
+    private Long pendingSelectPeerId;
     private int unreadGlobal;
     private Map<Long, Integer> unreadByPeer = new HashMap<>();
     private long lastPeersFetch;
@@ -61,8 +62,11 @@ final class ChatRoomView extends HBox {
         setMinWidth(0);
         setMaxWidth(Double.MAX_VALUE);
 
-        Label heading = new Label("Rozmowy");
+        Label heading = new Label("Rozmówcy");
         heading.getStyleClass().add("card-title");
+        Label hintSub = new Label("Kliknij osobę, aby pisać prywatnie 1-na-1");
+        hintSub.getStyleClass().add("card-caption");
+        hintSub.setWrapText(true);
         Button refreshBtn = new Button("↻");
         refreshBtn.setId("chatPeersRefresh");
         refreshBtn.getStyleClass().addAll("secondary", "chat-refresh-btn");
@@ -70,6 +74,7 @@ final class ChatRoomView extends HBox {
         refreshBtn.setOnAction(e -> loadPeers(true));
         HBox topRow = new HBox(8, heading, spacer(), refreshBtn);
         topRow.setAlignment(Pos.CENTER_LEFT);
+        VBox topHeader = new VBox(2, topRow, hintSub);
 
         searchField.setId("chatPeerSearch");
         searchField.setPromptText("Szukaj użytkownika…");
@@ -108,7 +113,7 @@ final class ChatRoomView extends HBox {
         ));
         sidebar.maxWidthProperty().bind(sidebar.prefWidthProperty());
         sidebar.getStyleClass().addAll("card", "chat-sidebar");
-        sidebar.getChildren().addAll(topRow, searchField, globalBtn, usersHeading, peersScroll);
+        sidebar.getChildren().addAll(topHeader, searchField, globalBtn, usersHeading, peersScroll);
 
         chatPanel = new ChatPanel(
             gateway, null, null,
@@ -126,6 +131,25 @@ final class ChatRoomView extends HBox {
 
     Long selectedPeerId() {
         return selectedPeerId;
+    }
+
+    void focusUserSearch() {
+        Platform.runLater(searchField::requestFocus);
+    }
+
+    void selectPeerById(Long peerId) {
+        if (peerId == null) {
+            selectGlobal();
+            return;
+        }
+        ChatPeer found = peers.stream().filter(p -> peerId.equals(p.id())).findFirst().orElse(null);
+        if (found != null) {
+            pendingSelectPeerId = null;
+            selectPeer(found);
+        } else {
+            pendingSelectPeerId = peerId;
+            loadPeers(true);
+        }
     }
 
     void syncOnline() {
@@ -209,6 +233,11 @@ final class ChatRoomView extends HBox {
                 return;
             }
             peers = items == null ? List.of() : List.copyOf(items);
+            if (pendingSelectPeerId != null) {
+                Long target = pendingSelectPeerId;
+                pendingSelectPeerId = null;
+                peers.stream().filter(p -> target.equals(p.id())).findFirst().ifPresent(this::selectPeer);
+            }
             if (selectedPeerId != null) {
                 peers.stream().filter(p -> p.id().equals(selectedPeerId)).findFirst()
                     .ifPresent(p -> chatPanel.updateHeaderSubtitle(peerSubtitle(p)));
@@ -267,6 +296,7 @@ final class ChatRoomView extends HBox {
         if (peer.admin()) {
             Label badge = new Label("ADMIN");
             badge.getStyleClass().add("chat-admin-badge");
+            badge.setMinWidth(Region.USE_PREF_SIZE);
             nameRow.getChildren().add(badge);
         }
 

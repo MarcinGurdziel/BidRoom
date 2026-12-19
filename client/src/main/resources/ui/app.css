@@ -101,14 +101,14 @@
 .button:hover, .toggle-button:hover { -fx-background-color: #D2BBFB; }
 .button:focused, .toggle-button:focused { -fx-border-color: -room-focus; -fx-effect: dropshadow(gaussian,#9AC4FB65,6,0.28,0,0); }
 .button:disabled, .toggle-button:disabled { -fx-opacity: 0.53; }
-.button.secondary, .button.admin-tab {
+.button.secondary, .toggle-button.secondary, .button.admin-tab {
     -fx-background-color: -room-raised;
     -fx-text-fill: -room-text;
     -fx-border-color: -room-border;
 }
-.button.secondary:hover, .button.admin-tab:hover { -fx-background-color: #3A3C4C; }
-.button.secondary:focused, .button.admin-tab:focused { -fx-border-color: -room-focus; }
-.button.header-button { -fx-font-size: 12px; -fx-padding: 7 11; }
+.button.secondary:hover, .toggle-button.secondary:hover, .button.admin-tab:hover { -fx-background-color: #3A3C4C; }
+.button.secondary:focused, .toggle-button.secondary:focused, .button.admin-tab:focused { -fx-border-color: -room-focus; }
+.button.header-button, .toggle-button.header-button { -fx-font-size: 12px; -fx-padding: 7 11; }
 .button.danger { -fx-background-color: #512B36; -fx-text-fill: -room-danger; }
 .button.danger:hover { -fx-background-color: #673844; }
 #bidSubmit { -fx-background-color: -room-mint; -fx-text-fill: #102A23; }
@@ -421,12 +421,12 @@
     -fx-text-fill: -item-accent;
 }
 .light-theme .sidebar .nav:focused { -fx-border-color: -room-focus; }
-.light-theme .button.secondary, .light-theme .button.admin-tab, .light-theme .toggle-button.sidebar-util {
+.light-theme .button.secondary, .light-theme .toggle-button.secondary, .light-theme .button.admin-tab, .light-theme .toggle-button.sidebar-util {
     -fx-background-color: -room-raised;
     -fx-text-fill: -room-text;
     -fx-border-color: -room-border;
 }
-.light-theme .button.secondary:hover, .light-theme .button.admin-tab:hover, .light-theme .toggle-button.sidebar-util:hover {
+.light-theme .button.secondary:hover, .light-theme .toggle-button.secondary:hover, .light-theme .button.admin-tab:hover, .light-theme .toggle-button.sidebar-util:hover {
     -fx-background-color: #D6E2F0;
     -fx-text-fill: #0F1F36;
 }
@@ -655,6 +655,11 @@
     -fx-padding: 5 10;
     -fx-min-width: 40;
 }
+.toggle-button.chat-emoji-toggle:selected {
+    -fx-background-color: #2E3552;
+    -fx-border-color: -room-cyan;
+    -fx-text-fill: -room-text;
+}
 .emoji-tray {
     -fx-padding: 8 10;
     -fx-background-color: -room-nav;
@@ -798,4 +803,92 @@
 .light-theme .chat-unread-pill {
     -fx-background-color: #C2185B;
     -fx-text-fill: #FFFFFF;
+}
+.right-chat-host {
+    -fx-background-color: -room-chrome;
+    -fx-border-color: transparent transparent transparent -room-border;
+    -fx-border-width: 0 0 0 1;
+}
+.right-chat-dock {
+    -fx-padding: 12 12 12 12;
+    -fx-background-color: -room-chrome;
+}
+.right-chat-heading {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -room-text;
+}
+.button.right-chat-action {
+    -fx-padding: 4 8;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+}
+.button.right-chat-close {
+    -fx-padding: 3 8;
+    -fx-font-size: 13px;
+    -fx-min-width: 28;
+}
+.button.right-chat-tab {
+    -fx-padding: 5 8;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+.button.right-chat-tab:current {
+    -fx-background-color: #2E3552;
+    -fx-border-color: -room-cyan;
+    -fx-text-fill: -room-text;
+}
+.chat-panel-compact {
+    -fx-padding: 0;
+    -fx-background-color: transparent;
+}
+.chat-panel-compact .chat-messages {
+    -fx-padding: 8;
+}
+.chat-panel-compact .chat-bubble {
+    -fx-padding: 6 9;
+}
+.chat-panel-compact .chat-body {
+    -fx-font-size: 13px;
+}
+.chat-panel-compact .chat-input {
+    -fx-font-size: 13px;
+    -fx-padding: 7 8;
+}
+.chat-dock-title {
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -room-text;
+}
+.button.emoji-button-compact {
+    -fx-font-family: "Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI";
+    -fx-font-size: 14px;
+    -fx-font-weight: normal;
+    -fx-padding: 0;
+    -fx-alignment: CENTER;
+    -fx-min-width: 32;
+    -fx-pref-width: 32;
+    -fx-max-width: 32;
+    -fx-min-height: 28;
+    -fx-pref-height: 28;
+    -fx-background-radius: 6;
+    -fx-border-radius: 6;
+}
+.button.chat-send-compact {
+    -fx-padding: 6 10;
+    -fx-min-width: 36;
+    -fx-font-size: 13px;
+}
+.toggle-button.chat-dock-toggle:selected {
+    -fx-background-color: #2E3552;
+    -fx-border-color: -room-cyan;
+    -fx-text-fill: -room-text;
+}
+.light-theme .right-chat-host, .light-theme .right-chat-dock {
+    -fx-background-color: #F4F7FB;
+}
+.light-theme .button.right-chat-tab:current, .light-theme .toggle-button.chat-dock-toggle:selected {
+    -fx-background-color: #D7E7F8;
+    -fx-border-color: #003571;
+    -fx-text-fill: #003571;
 }

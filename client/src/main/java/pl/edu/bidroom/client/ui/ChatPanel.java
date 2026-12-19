@@ -40,8 +40,9 @@ final class ChatPanel extends VBox {
     );
 
     private final ClientGateway gateway;
-    private final UUID auctionId;
+    private UUID auctionId;
     private Long peerId;
+    private final boolean compact;
     private final BiConsumer<String, Boolean> onMessage;
     private final Label titleLabel = new Label();
     private final Label subtitleLabel = new Label();
@@ -59,39 +60,53 @@ final class ChatPanel extends VBox {
 
     ChatPanel(ClientGateway gateway, UUID auctionId, String heading, String subtitle,
               double listPrefHeight, BiConsumer<String, Boolean> onMessage) {
-        this(gateway, auctionId, null, heading, subtitle, listPrefHeight, onMessage);
+        this(gateway, auctionId, null, heading, subtitle, listPrefHeight, false, null, onMessage);
     }
 
     ChatPanel(ClientGateway gateway, UUID auctionId, Long peerId, String heading, String subtitle,
               double listPrefHeight, BiConsumer<String, Boolean> onMessage) {
+        this(gateway, auctionId, peerId, heading, subtitle, listPrefHeight, false, null, onMessage);
+    }
+
+    ChatPanel(ClientGateway gateway, UUID auctionId, Long peerId, String heading, String subtitle,
+              double listPrefHeight, boolean compact, String idPrefix, BiConsumer<String, Boolean> onMessage) {
         this.gateway = gateway;
         this.auctionId = auctionId;
         this.peerId = peerId;
+        this.compact = compact;
         this.onMessage = onMessage;
 
-        setId(auctionId == null ? "globalChatPanel" : "auctionChatPanel");
-        setSpacing(10);
+        String prefix = idPrefix != null ? idPrefix : (auctionId == null ? "globalChat" : "auctionChat");
+        applyIds(prefix);
+        setSpacing(compact ? 8 : 10);
         setMinWidth(0);
         setMaxWidth(Double.MAX_VALUE);
-        getStyleClass().addAll("card", "chat-panel");
+        getStyleClass().addAll(compact ? List.of("chat-panel", "chat-panel-compact") : List.of("card", "chat-panel"));
 
         titleLabel.setText(heading);
-        titleLabel.getStyleClass().add("card-title");
+        titleLabel.getStyleClass().add(compact ? "chat-dock-title" : "card-title");
         subtitleLabel.setText(subtitle);
         subtitleLabel.getStyleClass().add("subtitle");
         subtitleLabel.setWrapText(true);
+        subtitleLabel.visibleProperty().bind(subtitleLabel.textProperty().isNotEmpty());
+        subtitleLabel.managedProperty().bind(subtitleLabel.visibleProperty());
         statusLabel.getStyleClass().add("card-caption");
         statusLabel.visibleProperty().bind(statusLabel.textProperty().isNotEmpty());
         statusLabel.managedProperty().bind(statusLabel.visibleProperty());
 
-        HBox headerRow = new HBox(10, titleLabel, spacer(), statusLabel);
+        HBox headerRow = new HBox(8, titleLabel, spacer(), statusLabel);
         headerRow.setAlignment(Pos.CENTER_LEFT);
-        VBox header = new VBox(3, headerRow, subtitleLabel);
+        VBox header = new VBox(2, headerRow, subtitleLabel);
+        if (compact) {
+            header.visibleProperty().bind(titleLabel.textProperty().isNotEmpty().or(subtitleLabel.textProperty().isNotEmpty()));
+            header.managedProperty().bind(header.visibleProperty());
+        }
 
         emptyLabel.getStyleClass().add("chat-empty");
         emptyLabel.setWrapText(true);
 
         messagesBox.setFillWidth(true);
+        messagesBox.setSpacing(compact ? 8 : 10);
         messagesBox.getStyleClass().add("chat-messages");
         messagesBox.getChildren().add(emptyLabel);
 
@@ -99,16 +114,22 @@ final class ChatPanel extends VBox {
         listScroll.setFitToWidth(true);
         listScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         listScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
-        listScroll.setPrefViewportHeight(listPrefHeight);
-        listScroll.setMinViewportHeight(Math.min(180, listPrefHeight));
+        if (listPrefHeight > 0) {
+            listScroll.setPrefViewportHeight(listPrefHeight);
+            listScroll.setMinViewportHeight(Math.min(180, listPrefHeight));
+        } else {
+            listScroll.setMinViewportHeight(140);
+        }
         listScroll.getStyleClass().add("chat-scroll");
         VBox.setVgrow(listScroll, Priority.ALWAYS);
 
+        emojiTray.setHgap(compact ? 4 : 5);
+        emojiTray.setVgap(compact ? 4 : 5);
         emojiTray.getStyleClass().add("emoji-tray");
         emojiTray.setAlignment(Pos.CENTER_LEFT);
         for (String emoji : EMOJIS) {
             Button btn = new Button(emoji);
-            btn.getStyleClass().addAll("secondary", "emoji-button");
+            btn.getStyleClass().addAll("secondary", compact ? "emoji-button-compact" : "emoji-button");
             btn.setFocusTraversable(false);
             btn.setOnAction(e -> insertEmoji(emoji));
             emojiTray.getChildren().add(btn);
@@ -116,7 +137,6 @@ final class ChatPanel extends VBox {
         emojiTray.setVisible(false);
         emojiTray.setManaged(false);
 
-        emojiToggle.setId(auctionId == null ? "globalChatEmoji" : "auctionChatEmoji");
         emojiToggle.getStyleClass().addAll("secondary", "chat-emoji-toggle");
         emojiToggle.setTooltip(new Tooltip("Wstaw emotkę"));
         emojiToggle.setOnAction(e -> {
@@ -125,22 +145,32 @@ final class ChatPanel extends VBox {
             emojiTray.setManaged(open);
         });
 
-        input.setId(auctionId == null ? "globalChatInput" : "auctionChatInput");
         updatePromptText(null);
         input.getStyleClass().add("chat-input");
         input.setMinWidth(0);
         HBox.setHgrow(input, Priority.ALWAYS);
         input.setOnAction(e -> sendCurrent());
 
-        sendBtn.setId(auctionId == null ? "globalChatSend" : "auctionChatSend");
+        sendBtn.setText(compact ? "➤" : "Wyślij");
+        if (compact) {
+            sendBtn.getStyleClass().add("chat-send-compact");
+            sendBtn.setTooltip(new Tooltip("Wyślij wiadomość (Enter)"));
+        }
         sendBtn.setOnAction(e -> sendCurrent());
 
-        HBox composer = new HBox(8, input, emojiToggle, sendBtn);
+        HBox composer = new HBox(compact ? 6 : 8, input, emojiToggle, sendBtn);
         composer.setAlignment(Pos.CENTER_LEFT);
 
         getChildren().addAll(header, listScroll, emojiTray, composer);
         syncOnline();
         reload();
+    }
+
+    private void applyIds(String prefix) {
+        setId(prefix + "Panel");
+        emojiToggle.setId(prefix + "Emoji");
+        input.setId(prefix + "Input");
+        sendBtn.setId(prefix + "Send");
     }
 
     UUID auctionId() {
@@ -152,16 +182,25 @@ final class ChatPanel extends VBox {
     }
 
     void switchDirectTarget(Long newPeerId, String peerDisplayName, String heading, String subtitle) {
-        if (auctionId != null) return;
+        switchScope(null, newPeerId, peerDisplayName, heading, subtitle, "globalChat", true);
+    }
+
+    void switchScope(UUID newAuctionId, Long newPeerId, String peerDisplayName,
+                     String heading, String subtitle, String idPrefix, boolean focusInput) {
+        boolean sameScope = Objects.equals(this.auctionId, newAuctionId) && Objects.equals(this.peerId, newPeerId);
+        this.auctionId = newAuctionId;
         this.peerId = newPeerId;
-        titleLabel.setText(heading);
-        subtitleLabel.setText(subtitle);
+        if (idPrefix != null) applyIds(idPrefix);
+        titleLabel.setText(heading == null ? "" : heading);
+        subtitleLabel.setText(subtitle == null ? "" : subtitle);
         updatePromptText(peerDisplayName);
-        seenIds.clear();
-        messagesBox.getChildren().setAll(emptyLabel);
-        statusLabel.setText("");
-        reload();
-        Platform.runLater(input::requestFocus);
+        if (!sameScope) {
+            seenIds.clear();
+            messagesBox.getChildren().setAll(emptyLabel);
+            statusLabel.setText("");
+            reload();
+        }
+        if (focusInput) Platform.runLater(input::requestFocus);
     }
 
     void updateHeaderSubtitle(String subtitle) {
@@ -172,11 +211,11 @@ final class ChatPanel extends VBox {
 
     private void updatePromptText(String peerDisplayName) {
         if (auctionId != null) {
-            input.setPromptText("Napisz na czacie tej aukcji… (Enter, aby wysłać)");
+            input.setPromptText(compact ? "Napisz na czacie aukcji…" : "Napisz na czacie tej aukcji… (Enter, aby wysłać)");
         } else if (peerId != null && peerDisplayName != null && !peerDisplayName.isBlank()) {
             input.setPromptText("Wiadomość prywatna do " + peerDisplayName + "… (Enter, aby wysłać)");
         } else {
-            input.setPromptText("Napisz wiadomość do wszystkich użytkowników… (Enter, aby wysłać)");
+            input.setPromptText(compact ? "Napisz do wszystkich…" : "Napisz wiadomość do wszystkich użytkowników… (Enter, aby wysłać)");
         }
     }
 
@@ -196,11 +235,12 @@ final class ChatPanel extends VBox {
     }
 
     void reload() {
-        if (!gateway.online()) return;
+        if (!gateway.online() || gateway.user() == null) return;
         int stamp = ++loadStamp;
+        UUID targetAuction = auctionId;
         Long targetPeer = peerId;
         statusLabel.setText("Ładowanie…");
-        gateway.submit(() -> gateway.loadChat(auctionId, targetPeer, 80), (items, error) -> Platform.runLater(() -> {
+        gateway.submit(() -> gateway.loadChat(targetAuction, targetPeer, 80), (items, error) -> Platform.runLater(() -> {
             if (stamp != loadStamp || getScene() == null) return;
             if (error != null) {
                 statusLabel.setText(friendlyError(error.getMessage(), "Nie pobrano historii czatu."));
@@ -261,9 +301,10 @@ final class ChatPanel extends VBox {
             return;
         }
         sending = true;
+        UUID targetAuction = auctionId;
         Long targetPeer = peerId;
         syncOnline();
-        gateway.submit(() -> gateway.sendChat(auctionId, targetPeer, text), (saved, error) -> Platform.runLater(() -> {
+        gateway.submit(() -> gateway.sendChat(targetAuction, targetPeer, text), (saved, error) -> Platform.runLater(() -> {
             sending = false;
             syncOnline();
             if (getScene() == null) return;
@@ -298,6 +339,7 @@ final class ChatPanel extends VBox {
         if (msg.senderAdmin()) {
             Label badge = new Label("ADMIN");
             badge.getStyleClass().add("chat-admin-badge");
+            badge.setMinWidth(Region.USE_PREF_SIZE);
             meta.getChildren().add(badge);
         }
         meta.getChildren().add(time);
@@ -310,19 +352,22 @@ final class ChatPanel extends VBox {
 
         VBox bubble = new VBox(3, meta, body);
         bubble.getStyleClass().addAll("chat-bubble", own ? "chat-bubble-own" : "chat-bubble-other");
+        double ratio = compact ? 0.80 : 0.74;
+        double minW = compact ? 150.0 : 180.0;
+        double maxW = compact ? 245.0 : 520.0;
         bubble.maxWidthProperty().bind(Bindings.createDoubleBinding(
-            () -> Math.clamp(listScroll.getWidth() * 0.74, 180.0, 520.0),
+            () -> Math.clamp(listScroll.getWidth() * ratio, minW, maxW),
             listScroll.widthProperty()
         ));
 
-        HBox row = new HBox(8);
+        HBox row = new HBox(compact ? 6 : 8);
         row.setFillHeight(false);
         if (own) {
             row.setAlignment(Pos.TOP_RIGHT);
             row.getChildren().addAll(spacer(), bubble);
         } else {
             row.setAlignment(Pos.TOP_LEFT);
-            row.getChildren().addAll(Visuals.avatar(msg.senderId(), 26), bubble, spacer());
+            row.getChildren().addAll(Visuals.avatar(msg.senderId(), compact ? 22 : 26), bubble, spacer());
         }
         return row;
     }

@@ -35,6 +35,7 @@
     <HBox alignment="CENTER_LEFT" spacing="12">
       <Label fx:id="screenTitle" text="Witaj w BidRoom" minWidth="120" wrapText="true" styleClass="screen-title"/>
       <Region HBox.hgrow="ALWAYS" minWidth="0"/>
+      <ToggleButton fx:id="chatDockToggle" text="Czat" onAction="#toggleChatDock" styleClass="secondary,header-button,chat-dock-toggle"/>
       <Label fx:id="userName" maxWidth="188" minWidth="36" styleClass="account-name"/>
       <Label fx:id="connectionLabel" text="Łączenie…" styleClass="connection"/>
       <Button fx:id="retryButton" text="Ponów" onAction="#retry" styleClass="secondary,header-button"/>
@@ -42,6 +43,7 @@
     </HBox>
   </VBox></top>
   <center><ScrollPane fx:id="scroll" fitToWidth="true" pannable="false" hbarPolicy="NEVER" vbarPolicy="ALWAYS" styleClass="content-scroll"><content><VBox fx:id="content" spacing="20" styleClass="content"/></content></ScrollPane></center>
+  <right><VBox fx:id="rightChatHost" minWidth="0" managed="false" visible="false" styleClass="right-chat-host"/></right>
 </BorderPane>
 <HBox fx:id="messageBar" alignment="CENTER_LEFT" spacing="10" maxWidth="660" maxHeight="-Infinity" StackPane.alignment="BOTTOM_CENTER" styleClass="status-toast">
   <Label fx:id="message" wrapText="true" styleClass="notice" HBox.hgrow="ALWAYS" maxWidth="600"/>
