@@ -79,7 +79,14 @@
     -fx-border-color: -room-border -room-border -room-border -item-accent;
     -fx-text-fill: -item-accent;
 }
-.sidebar .nav:focused { -fx-border-color: -room-focus; }
+.sidebar .nav:focused {
+    -fx-effect: none;
+    -fx-border-color: transparent transparent transparent -item-accent;
+}
+.sidebar .nav:current:focused {
+    -fx-effect: none;
+    -fx-border-color: -room-border -room-border -room-border -item-accent;
+}
 .sidebar-footer { -fx-padding: 14 4 0; -fx-border-width: 1 0 0; -fx-border-color: -room-border; }
 .sidebar-institution { -fx-font-size: 11px; -fx-font-weight: bold; }
 .sidebar-note { -fx-text-fill: -room-muted; -fx-font-size: 11px; }
@@ -420,7 +427,14 @@
     -fx-border-color: -room-border -room-border -room-border -item-accent;
     -fx-text-fill: -item-accent;
 }
-.light-theme .sidebar .nav:focused { -fx-border-color: -room-focus; }
+.light-theme .sidebar .nav:focused {
+    -fx-effect: none;
+    -fx-border-color: transparent transparent transparent -item-accent;
+}
+.light-theme .sidebar .nav:current:focused {
+    -fx-effect: none;
+    -fx-border-color: -room-border -room-border -room-border -item-accent;
+}
 .light-theme .button.secondary, .light-theme .toggle-button.secondary, .light-theme .button.admin-tab, .light-theme .toggle-button.sidebar-util {
     -fx-background-color: -room-raised;
     -fx-text-fill: -room-text;

@@ -307,6 +307,31 @@ public final class MainController {
         }
     }
 
+    private Button navForView(String targetView) {
+        if (targetView == null) return activeNav;
+        return switch (targetView) {
+            case "arena" -> arenaNav;
+            case "scheduled" -> scheduledNav;
+            case "bidding" -> biddingNav;
+            case "won" -> wonNav;
+            case "mine" -> mineNav;
+            case "history" -> historyNav;
+            case "chat" -> chatNav;
+            default -> targetView.startsWith("admin") ? adminNav : activeNav;
+        };
+    }
+
+    private void releaseStrayNavFocus() {
+        Platform.runLater(() -> {
+            if (root != null && root.getScene() != null) {
+                Node owner = root.getScene().getFocusOwner();
+                if (owner instanceof Button b && b.getStyleClass().contains("nav")) {
+                    root.requestFocus();
+                }
+            }
+        });
+    }
+
     private void updateChatNavBadge() {
         int directUnread = unreadDirectChat.values().stream().mapToInt(Integer::intValue).sum();
         int total = unreadGlobalChat + directUnread;
@@ -593,6 +618,7 @@ public final class MainController {
         screenTitle.setText("Czat użytkowników");
         selectNav(chatNav);
         syncRightChatDock();
+        releaseStrayNavFocus();
 
         double chatHeight = Math.clamp(scroll.getViewportBounds().getHeight() - 255, 220.0, 440.0);
         chatRoomView = new ChatRoomView(
@@ -635,15 +661,9 @@ public final class MainController {
             case "scheduled" -> "Zaplanowane aukcje";
             default -> "Aukcje na żywo";
         });
-        selectNav(switch(kind) {
-            case "mine" -> mineNav;
-            case "bidding" -> biddingNav;
-            case "won" -> wonNav;
-            case "history" -> historyNav;
-            case "scheduled" -> scheduledNav;
-            default -> activeNav;
-        });
+        selectNav(navForView(kind));
         syncRightChatDock();
+        releaseStrayNavFocus();
 
         if (kind.equals("active")||kind.equals("scheduled")) {
             lookbook = new ShopLookbook(scroll.heightProperty(), this::openPhotoLightbox);
@@ -946,6 +966,7 @@ public final class MainController {
         screenTitle.setText("Arena na żywo (2–4 aukcje)");
         selectNav(arenaNav);
         syncRightChatDock();
+        releaseStrayNavFocus();
 
         double initialWidth = Math.max(0, scroll.getViewportBounds().getWidth() - 48);
         arenaView = new ArenaView(
@@ -1150,6 +1171,9 @@ public final class MainController {
         selected=a;
         detailUrgency=DetailUrgency.NONE;lastDetailProgress=-1.0;lastWatchersText="";lastTimeText="";lastBidDisabled=null;
         screenTitle.setText("Aukcja #"+a.auctionNumber());
+        Button activeSectionNav = (previousView == null || previousView.equals("chat") || previousView.equals("login") || previousView.startsWith("admin"))
+            ? activeNav : navForView(previousView);
+        selectNav(activeSectionNav);
         Button backBtn=button("← Powrót",this::navigateBack);
         backBtn.getStyleClass().addAll("secondary","back-button");
         backBtn.setTooltip(new Tooltip("Wróć do poprzedniego widoku (Esc)"));
@@ -1250,6 +1274,7 @@ public final class MainController {
         content.getChildren().setAll(detailNodes);
         syncRightChatDock();
         updateAuction(a);offers.refresh();
+        releaseStrayNavFocus();
     }
 
     private void loadOutcomeSummary(Auction a,int stamp) {
@@ -1555,6 +1580,7 @@ public final class MainController {
         generation++;view="admin";previousView="admin";selected=null;countdowns.clear();content.getChildren().clear();
         screenTitle.setText("Administracja");stopLookbook();selectNav(adminNav);message("",false);
         syncRightChatDock();
+        releaseStrayNavFocus();
         Button state=button("Stan serwera",this::serverStats);
         Button auctionsTab=button("Aukcje",this::adminAuctions);auctionsTab.setId("adminAuctions");
         Button accounts=button("Konta",this::users);accounts.setId("adminAccounts");
