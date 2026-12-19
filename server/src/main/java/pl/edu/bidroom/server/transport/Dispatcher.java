@@ -12,24 +12,27 @@ import static pl.edu.bidroom.common.BusinessException.require;
 
 public final class Dispatcher {
     private final Database db;private final AuthService auth;private final AuctionService auctions;private final CommandService commands;private final LogService logs;private final ReportService reports;private final Clock clock;private final ServerConfig config;
-    private final PhotoService photos;private final ChatService chat;private final Metrics metrics;private final java.util.function.Consumer<UUID> watcherNotifier;
+    private final PhotoService photos;private final ChatService chat;private final Metrics metrics;private final java.util.function.Consumer<UUID> watcherNotifier;private final java.util.function.Supplier<Set<Long>> onlineUsers;
     @FunctionalInterface public interface Metrics {Object get() throws Exception;}
     private final RateLimiter limiter=new RateLimiter();
     public Dispatcher(Database db,AuthService auth,AuctionService auctions,CommandService commands,LogService logs,ReportService reports,PhotoService photos,Clock clock,ServerConfig config,Metrics metrics) {
         this(db,auth,auctions,commands,logs,reports,photos,clock,config,metrics,id->{});
     }
     public Dispatcher(Database db,AuthService auth,AuctionService auctions,CommandService commands,LogService logs,ReportService reports,PhotoService photos,Clock clock,ServerConfig config,Metrics metrics,java.util.function.Consumer<UUID> watcherNotifier) {
-        this(db,auth,auctions,commands,logs,reports,photos,null,clock,config,metrics,watcherNotifier);
+        this(db,auth,auctions,commands,logs,reports,photos,null,clock,config,metrics,watcherNotifier,Set::of);
     }
     public Dispatcher(Database db,AuthService auth,AuctionService auctions,CommandService commands,LogService logs,ReportService reports,PhotoService photos,ChatService chat,Clock clock,ServerConfig config,Metrics metrics,java.util.function.Consumer<UUID> watcherNotifier) {
-        this.db=db;this.auth=auth;this.auctions=auctions;this.commands=commands;this.logs=logs;this.reports=reports;this.clock=clock;this.config=config;this.photos=photos;this.chat=chat;this.metrics=metrics;this.watcherNotifier=watcherNotifier;
+        this(db,auth,auctions,commands,logs,reports,photos,chat,clock,config,metrics,watcherNotifier,Set::of);
+    }
+    public Dispatcher(Database db,AuthService auth,AuctionService auctions,CommandService commands,LogService logs,ReportService reports,PhotoService photos,ChatService chat,Clock clock,ServerConfig config,Metrics metrics,java.util.function.Consumer<UUID> watcherNotifier,java.util.function.Supplier<Set<Long>> onlineUsers) {
+        this.db=db;this.auth=auth;this.auctions=auctions;this.commands=commands;this.logs=logs;this.reports=reports;this.clock=clock;this.config=config;this.photos=photos;this.chat=chat;this.metrics=metrics;this.watcherNotifier=watcherNotifier;this.onlineUsers=onlineUsers==null?Set::of:onlineUsers;
     }
     public Wire dispatch(ClientSessionHandler session,Wire request) throws Exception {
         UUID id=request.requestId();require(id!=null&&"REQUEST".equals(request.kind())&&request.operation()!=null,"BAD_REQUEST","Niepoprawna koperta.");
         require(request.protocolVersion()==2,"PROTOCOL_UNSUPPORTED","Nieobsługiwana wersja protokołu.");
         require(session.hello||"HELLO".equals(request.operation()),"BAD_REQUEST","Najpierw wyślij HELLO.");
         JsonNode p=request.payload();require(p!=null&&p.isObject(),"BAD_REQUEST","Nieprawidłowe dane polecenia.");String op=request.operation();
-        if(op.equals("HELLO")) { session.hello=true;return ok(id,Map.of("serverVersion","1.4.0","maxClients",config.maxClients(),"maxLiveAuctions",config.maxAuctions(),"available",true,"winNotices",true)); }
+        if(op.equals("HELLO")) { session.hello=true;return ok(id,Map.of("serverVersion","1.4.0","maxClients",config.maxClients(),"maxLiveAuctions",config.maxAuctions(),"available",true,"winNotices",true,"chat",chat!=null,"directChat",chat!=null)); }
         if(op.equals("PING"))return ok(id,Map.of("available",true));
         if(op.equals("REGISTER")) { limiter.check(session.address());return ok(id,auth.register(Json.read(p,Registration.class))); }
         if(op.equals("LOGIN")) {
@@ -151,13 +154,17 @@ public final class Dispatcher {
             case "GET_REPORT_STATUS" -> { return ok(id,reports.status(user,uuid(p,"auctionId"))); }
             case "EXPORT_REPORT_START" -> { return ok(id,reports.start(user,uuid(p,"auctionId"))); }
             case "EXPORT_REPORT_CHUNK" -> { return ok(id,reports.chunk(user,uuid(p,"reportId"),number(p,"offset",0,Long.MAX_VALUE,0))); }
+            case "LIST_CHAT_PEERS" -> {
+                require(chat!=null,"UNSUPPORTED","Czat nie jest aktywny.");
+                return ok(id,Map.of("items",chat.peers(user,onlineUsers.get())));
+            }
             case "SEND_CHAT" -> {
                 require(chat!=null,"UNSUPPORTED","Czat nie jest aktywny.");
-                return ok(id,chat.send(user,optionalUuid(p,"auctionId"),string(p,"body",500)));
+                return ok(id,chat.send(user,optionalUuid(p,"auctionId"),optionalLong(p,"recipientId"),string(p,"body",500)));
             }
             case "GET_CHAT" -> {
                 require(chat!=null,"UNSUPPORTED","Czat nie jest aktywny.");
-                return ok(id,Map.of("items",chat.history(user,optionalUuid(p,"auctionId"),pageSize(p,60))));
+                return ok(id,Map.of("items",chat.history(user,optionalUuid(p,"auctionId"),optionalLong(p,"peerId"),pageSize(p,60))));
             }
             default -> throw new BusinessException("BAD_REQUEST","Nieznane polecenie.");
         }
@@ -183,6 +190,12 @@ public final class Dispatcher {
         String raw=string(p,name,36);
         if(raw.isBlank()) return null;
         try { return UUID.fromString(raw); }catch(IllegalArgumentException e) { throw new BusinessException("BAD_REQUEST","Nieprawidłowy identyfikator."); }
+    }
+    private static Long optionalLong(JsonNode p,String name) {
+        if(!p.hasNonNull(name)) return null;
+        JsonNode n=p.get(name);
+        require(n.isIntegralNumber()&&n.canConvertToLong()&&n.longValue()>0,"BAD_REQUEST","Nieprawidłowe pole: "+name);
+        return n.longValue();
     }
     private static String string(JsonNode p,String name,int max) { JsonNode n=p.get(name);require(n!=null&&n.isTextual()&&n.textValue().length()<=max,"BAD_REQUEST","Nieprawidłowe pole: "+name);return n.textValue(); }
     private static String optional(JsonNode p,String name,String fallback,int max) { return p.hasNonNull(name)?string(p,name,max):fallback; }

@@ -1,6 +1,7 @@
 package pl.edu.bidroom.client.ui;
 
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -27,7 +28,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 
-/** Reusable real-time chat panel with emoji picker for global chat and live auction rooms. */
+/** Reusable real-time chat panel with emoji picker for global chat, direct messages, and live auction rooms. */
 final class ChatPanel extends VBox {
     private static final DateTimeFormatter TIME_FMT =
         DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.of("Europe/Warsaw"));
@@ -40,7 +41,10 @@ final class ChatPanel extends VBox {
 
     private final ClientGateway gateway;
     private final UUID auctionId;
+    private Long peerId;
     private final BiConsumer<String, Boolean> onMessage;
+    private final Label titleLabel = new Label();
+    private final Label subtitleLabel = new Label();
     private final ScrollPane listScroll = new ScrollPane();
     private final VBox messagesBox = new VBox(10);
     private final Label emptyLabel = new Label("Brak wiadomości — napisz pierwszy! 👋");
@@ -50,32 +54,39 @@ final class ChatPanel extends VBox {
     private final TextField input = new TextField();
     private final Button sendBtn = new Button("Wyślij");
     private final Set<Long> seenIds = new HashSet<>();
+    private int loadStamp;
     private boolean sending;
-    private boolean loading;
 
     ChatPanel(ClientGateway gateway, UUID auctionId, String heading, String subtitle,
               double listPrefHeight, BiConsumer<String, Boolean> onMessage) {
+        this(gateway, auctionId, null, heading, subtitle, listPrefHeight, onMessage);
+    }
+
+    ChatPanel(ClientGateway gateway, UUID auctionId, Long peerId, String heading, String subtitle,
+              double listPrefHeight, BiConsumer<String, Boolean> onMessage) {
         this.gateway = gateway;
         this.auctionId = auctionId;
+        this.peerId = peerId;
         this.onMessage = onMessage;
 
         setId(auctionId == null ? "globalChatPanel" : "auctionChatPanel");
         setSpacing(10);
         setMinWidth(0);
+        setMaxWidth(Double.MAX_VALUE);
         getStyleClass().addAll("card", "chat-panel");
 
-        Label title = new Label(heading);
-        title.getStyleClass().add("card-title");
-        Label sub = new Label(subtitle);
-        sub.getStyleClass().add("subtitle");
-        sub.setWrapText(true);
+        titleLabel.setText(heading);
+        titleLabel.getStyleClass().add("card-title");
+        subtitleLabel.setText(subtitle);
+        subtitleLabel.getStyleClass().add("subtitle");
+        subtitleLabel.setWrapText(true);
         statusLabel.getStyleClass().add("card-caption");
         statusLabel.visibleProperty().bind(statusLabel.textProperty().isNotEmpty());
         statusLabel.managedProperty().bind(statusLabel.visibleProperty());
 
-        HBox headerRow = new HBox(10, title, spacer(), statusLabel);
+        HBox headerRow = new HBox(10, titleLabel, spacer(), statusLabel);
         headerRow.setAlignment(Pos.CENTER_LEFT);
-        VBox header = new VBox(3, headerRow, sub);
+        VBox header = new VBox(3, headerRow, subtitleLabel);
 
         emptyLabel.getStyleClass().add("chat-empty");
         emptyLabel.setWrapText(true);
@@ -91,6 +102,7 @@ final class ChatPanel extends VBox {
         listScroll.setPrefViewportHeight(listPrefHeight);
         listScroll.setMinViewportHeight(Math.min(180, listPrefHeight));
         listScroll.getStyleClass().add("chat-scroll");
+        VBox.setVgrow(listScroll, Priority.ALWAYS);
 
         emojiTray.getStyleClass().add("emoji-tray");
         emojiTray.setAlignment(Pos.CENTER_LEFT);
@@ -114,9 +126,7 @@ final class ChatPanel extends VBox {
         });
 
         input.setId(auctionId == null ? "globalChatInput" : "auctionChatInput");
-        input.setPromptText(auctionId == null
-            ? "Napisz wiadomość do użytkowników… (Enter, aby wysłać)"
-            : "Napisz na czacie tej aukcji… (Enter, aby wysłać)");
+        updatePromptText(null);
         input.getStyleClass().add("chat-input");
         input.setMinWidth(0);
         HBox.setHgrow(input, Priority.ALWAYS);
@@ -137,15 +147,63 @@ final class ChatPanel extends VBox {
         return auctionId;
     }
 
+    Long peerId() {
+        return peerId;
+    }
+
+    void switchDirectTarget(Long newPeerId, String peerDisplayName, String heading, String subtitle) {
+        if (auctionId != null) return;
+        this.peerId = newPeerId;
+        titleLabel.setText(heading);
+        subtitleLabel.setText(subtitle);
+        updatePromptText(peerDisplayName);
+        seenIds.clear();
+        messagesBox.getChildren().setAll(emptyLabel);
+        statusLabel.setText("");
+        reload();
+        Platform.runLater(input::requestFocus);
+    }
+
+    void updateHeaderSubtitle(String subtitle) {
+        if (subtitle != null && !subtitle.equals(subtitleLabel.getText())) {
+            subtitleLabel.setText(subtitle);
+        }
+    }
+
+    private void updatePromptText(String peerDisplayName) {
+        if (auctionId != null) {
+            input.setPromptText("Napisz na czacie tej aukcji… (Enter, aby wysłać)");
+        } else if (peerId != null && peerDisplayName != null && !peerDisplayName.isBlank()) {
+            input.setPromptText("Wiadomość prywatna do " + peerDisplayName + "… (Enter, aby wysłać)");
+        } else {
+            input.setPromptText("Napisz wiadomość do wszystkich użytkowników… (Enter, aby wysłać)");
+        }
+    }
+
+    boolean matches(ChatMessage msg) {
+        if (msg == null) return false;
+        if (auctionId != null) {
+            return Objects.equals(msg.auctionId(), auctionId) && msg.recipientId() == null;
+        }
+        if (msg.auctionId() != null) return false;
+        if (peerId == null) {
+            return msg.recipientId() == null;
+        }
+        User viewer = gateway.user();
+        if (viewer == null || msg.recipientId() == null) return false;
+        return (peerId.equals(msg.senderId()) && viewer.id().equals(msg.recipientId()))
+            || (viewer.id().equals(msg.senderId()) && peerId.equals(msg.recipientId()));
+    }
+
     void reload() {
-        if (loading || !gateway.online()) return;
-        loading = true;
+        if (!gateway.online()) return;
+        int stamp = ++loadStamp;
+        Long targetPeer = peerId;
         statusLabel.setText("Ładowanie…");
-        gateway.submit(() -> gateway.loadChat(auctionId, 80), (items, error) -> Platform.runLater(() -> {
-            loading = false;
-            if (getScene() == null) return;
+        gateway.submit(() -> gateway.loadChat(auctionId, targetPeer, 80), (items, error) -> Platform.runLater(() -> {
+            if (stamp != loadStamp || getScene() == null) return;
             if (error != null) {
-                statusLabel.setText("Nie pobrano historii czatu.");
+                statusLabel.setText(friendlyError(error.getMessage(), "Nie pobrano historii czatu."));
                 return;
             }
             statusLabel.setText(items.isEmpty() ? "" : items.size() + " wiad.");
@@ -163,7 +221,7 @@ final class ChatPanel extends VBox {
     }
 
     void appendMessage(ChatMessage msg) {
-        if (msg == null || !Objects.equals(msg.auctionId(), auctionId)) return;
+        if (!matches(msg)) return;
         if (!seenIds.add(msg.id())) return;
         boolean nearBottom = listScroll.getVvalue() >= 0.88 || messagesBox.getChildren().size() <= 3;
         User viewer = gateway.user();
@@ -203,19 +261,28 @@ final class ChatPanel extends VBox {
             return;
         }
         sending = true;
+        Long targetPeer = peerId;
         syncOnline();
-        gateway.submit(() -> gateway.sendChat(auctionId, text), (saved, error) -> Platform.runLater(() -> {
+        gateway.submit(() -> gateway.sendChat(auctionId, targetPeer, text), (saved, error) -> Platform.runLater(() -> {
             sending = false;
             syncOnline();
             if (getScene() == null) return;
             if (error != null) {
-                onMessage.accept(error.getMessage() == null ? "Nie udało się wysłać wiadomości." : error.getMessage(), true);
+                onMessage.accept(friendlyError(error.getMessage(), "Nie udało się wysłać wiadomości."), true);
                 return;
             }
             input.clear();
             appendMessage(saved);
             input.requestFocus();
         }));
+    }
+
+    private static String friendlyError(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        if (raw.contains("Nieznane polecenie")) {
+            return "Serwer działa w starszej wersji bez czatu — uruchom ponownie 1-Start-serwera.cmd.";
+        }
+        return raw;
     }
 
     private HBox bubbleFor(ChatMessage msg) {
@@ -239,20 +306,23 @@ final class ChatPanel extends VBox {
         Label body = new Label(msg.body());
         body.setWrapText(true);
         body.getStyleClass().add("chat-body");
-        body.setMaxWidth(520);
+        body.setMaxWidth(Double.MAX_VALUE);
 
         VBox bubble = new VBox(3, meta, body);
         bubble.getStyleClass().addAll("chat-bubble", own ? "chat-bubble-own" : "chat-bubble-other");
-        bubble.setMaxWidth(560);
+        bubble.maxWidthProperty().bind(Bindings.createDoubleBinding(
+            () -> Math.clamp(listScroll.getWidth() * 0.74, 180.0, 520.0),
+            listScroll.widthProperty()
+        ));
 
         HBox row = new HBox(8);
         row.setFillHeight(false);
         if (own) {
-            row.setAlignment(Pos.CENTER_RIGHT);
-            row.getChildren().add(bubble);
+            row.setAlignment(Pos.TOP_RIGHT);
+            row.getChildren().addAll(spacer(), bubble);
         } else {
             row.setAlignment(Pos.TOP_LEFT);
-            row.getChildren().addAll(Visuals.avatar(msg.senderId(), 26), bubble);
+            row.getChildren().addAll(Visuals.avatar(msg.senderId(), 26), bubble, spacer());
         }
         return row;
     }
@@ -265,13 +335,13 @@ final class ChatPanel extends VBox {
         });
     }
 
-    private static String formatTime(Instant instant) {
-        return instant == null ? "" : TIME_FMT.format(instant);
-    }
-
     private static Region spacer() {
         Region r = new Region();
         HBox.setHgrow(r, Priority.ALWAYS);
         return r;
+    }
+
+    private static String formatTime(Instant instant) {
+        return instant == null ? "" : TIME_FMT.format(instant);
     }
 }

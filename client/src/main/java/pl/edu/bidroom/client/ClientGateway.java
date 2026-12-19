@@ -147,7 +147,7 @@ public final class ClientGateway implements AutoCloseable {
         Wire result=c.request(operation,body);
         if(!Set.of("CREATE_DRAFT","UPDATE_DRAFT","PUBLISH_AUCTION","CANCEL_AUCTION","PLACE_BID","ADMIN_CREATE_USER","ADMIN_SET_USER_STATUS").contains(operation))synchronizeClock(result);
         if(!Boolean.TRUE.equals(result.ok())&&Set.of("SESSION_EXPIRED","ACCOUNT_DISABLED","AUTH_REQUIRED").contains(result.error().code())) { token=null;user=null; }
-        if(!Set.of("PING","LOG_BATCH","GET_BIDS","LIST_AUCTIONS","GET_AUCTION","GET_PHOTO","GET_PHOTO_CHUNK","PHOTO_CHUNK","ADMIN_SERVER_STATS","GET_REPORT_STATUS","GET_WIN_NOTICE","GET_USER_STATS","GET_AUCTION_OUTCOME","ADMIN_GET_AUDIT","GET_CHAT","SEND_CHAT").contains(operation))logs.append("INFO","COMMAND_RESULT",operation+": "+(Boolean.TRUE.equals(result.ok())?"OK":result.error().code()),null,result.requestId());
+        if(!Set.of("PING","LOG_BATCH","GET_BIDS","LIST_AUCTIONS","GET_AUCTION","GET_PHOTO","GET_PHOTO_CHUNK","PHOTO_CHUNK","ADMIN_SERVER_STATS","GET_REPORT_STATUS","GET_WIN_NOTICE","GET_USER_STATS","GET_AUCTION_OUTCOME","ADMIN_GET_AUDIT","GET_CHAT","SEND_CHAT","LIST_CHAT_PEERS").contains(operation))logs.append("INFO","COMMAND_RESULT",operation+": "+(Boolean.TRUE.equals(result.ok())?"OK":result.error().code()),null,result.requestId());
         return result.checked();
     }
     public User login(String login,String password) throws Exception {
@@ -235,15 +235,23 @@ public final class ClientGateway implements AutoCloseable {
         while ((next = chatQueue.poll()) != null) drained.add(next);
         return drained;
     }
-    public ChatMessage sendChat(UUID auctionId, String body) throws IOException {
+    public List<ChatPeer> loadChatPeers() throws IOException {
+        JsonNode res = request("LIST_CHAT_PEERS", Map.of());
+        List<ChatPeer> items = new ArrayList<>();
+        for (JsonNode n : res.path("items")) items.add(Json.read(n, ChatPeer.class));
+        return items;
+    }
+    public ChatMessage sendChat(UUID auctionId, Long recipientId, String body) throws IOException {
         Map<String, Object> payload = new LinkedHashMap<>();
         if (auctionId != null) payload.put("auctionId", auctionId);
+        if (recipientId != null) payload.put("recipientId", recipientId);
         payload.put("body", body);
         return Json.read(request("SEND_CHAT", payload), ChatMessage.class);
     }
-    public List<ChatMessage> loadChat(UUID auctionId, int limit) throws IOException {
+    public List<ChatMessage> loadChat(UUID auctionId, Long peerId, int limit) throws IOException {
         Map<String, Object> payload = new LinkedHashMap<>();
         if (auctionId != null) payload.put("auctionId", auctionId);
+        if (peerId != null) payload.put("peerId", peerId);
         payload.put("limit", limit);
         JsonNode res = request("GET_CHAT", payload);
         List<ChatMessage> items = new ArrayList<>();

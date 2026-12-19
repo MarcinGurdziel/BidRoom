@@ -105,7 +105,7 @@ public final class GuiSmoke {
             if(Math.abs(scrollWAfter-scrollWBefore)>1.0)throw new AssertionError("Wejście do Areny przesunęło szerokość widoku: "+scrollWBefore+" -> "+scrollWAfter);
             screenshot("02c-arena.png");
             fx(()->{((Button)scene.lookup("#chatNav")).fire();return null;});
-            waitUntil(()->nodeExists("#globalChatPanel")&&nodeExists("#globalChatInput"),10);
+            waitUntil(()->nodeExists("#chatPeerList")&&nodeExists("#globalChatPanel")&&nodeExists("#globalChatInput"),10);
             fx(()->{
                 ((ToggleButton)scene.lookup("#globalChatEmoji")).fire();
                 ((TextField)scene.lookup("#globalChatInput")).setText("Test czatu 🔥");
@@ -113,6 +113,22 @@ public final class GuiSmoke {
                 return null;
             });
             waitUntil(()->checkLabel("Test czatu 🔥"),10);
+            waitUntil(()->checkLabel("Pracownia projektowa"),10);
+            fx(()->{
+                Button peerBtn=(Button)scene.getRoot().lookupAll(".chat-peer-row").stream()
+                    .filter(n->n instanceof Button b&&b.getId()!=null&&b.getId().startsWith("chatPeer-"))
+                    .filter(n->n.lookupAll(".label").stream().anyMatch(l->l instanceof Label lb&&"Pracownia projektowa".equals(lb.getText())))
+                    .findFirst().orElseThrow();
+                peerBtn.fire();
+                return null;
+            });
+            waitUntil(()->checkLabel("Czat prywatny · Pracownia projektowa"),10);
+            fx(()->{
+                ((TextField)scene.lookup("#globalChatInput")).setText("Cześć prywatnie 😊");
+                ((Button)scene.lookup("#globalChatSend")).fire();
+                return null;
+            });
+            waitUntil(()->checkLabel("Cześć prywatnie 😊"),10);
             TimeUnit.MILLISECONDS.sleep(200);
             screenshot("02d-czat.png");
             fx(()->{((Button)scene.lookup("#activeNav")).fire();return null;});

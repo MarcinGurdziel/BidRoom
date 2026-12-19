@@ -47,7 +47,7 @@ public final class ServerApp implements AutoCloseable {
                 int published = DemoAuctions.populate(auth,auctions,clock);
                 if (published>0) logs.record("DEMO_AUCTIONS_STARTED","Opublikowano aukcje demonstracyjne: "+published+".");
             }
-            Dispatcher dispatcher=new Dispatcher(db,auth,auctions,commands,logs,reports,photos,chat,clock,config,this::metrics,this::notifyWatchers);
+            Dispatcher dispatcher=new Dispatcher(db,auth,auctions,commands,logs,reports,photos,chat,clock,config,this::metrics,this::notifyWatchers,this::onlineUserIds);
             executor.submit(tasks.track("ACCEPTOR","TCP",()->accept(dispatcher)));executor.submit(tasks.track("MONITOR","stan serwera",this::monitor));
             startLanDiscoveryIfEnabled();
             logs.record("SERVER_STARTED","Uruchomiono serwer i odtworzono aukcje.");
@@ -146,11 +146,24 @@ public final class ServerApp implements AutoCloseable {
             if(client.subscriptions.contains(auction.auctionId()))client.send(Wire.event("AUCTION_SNAPSHOT",clock.instant(),auction));
         }
     }
+    private Set<Long> onlineUserIds() {
+        Set<Long> ids=new HashSet<>();
+        for(ClientSessionHandler client:clients) {
+            if(client.userId!=null) ids.add(client.userId);
+        }
+        return ids;
+    }
     private void broadcastChat(ChatMessage message) {
         Wire event=Wire.event("CHAT_MESSAGE",clock.instant(),message);
         for(ClientSessionHandler client:clients) {
             if(client.userId==null)continue;
-            if(message.auctionId()==null||client.subscriptions.contains(message.auctionId())) client.send(event);
+            if(message.auctionId()!=null) {
+                if(client.subscriptions.contains(message.auctionId())) client.send(event);
+            } else if(message.recipientId()!=null) {
+                if(client.userId.equals(message.senderId())||client.userId.equals(message.recipientId())) client.send(event);
+            } else {
+                client.send(event);
+            }
         }
     }
     private void notifyOutbid(Long previousLeaderId,Auction auction) {

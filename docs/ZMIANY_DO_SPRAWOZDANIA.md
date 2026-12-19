@@ -1,6 +1,6 @@
 # Zestawienie zmian UX/UI w stosunku do wersji bazowej BidRoom 1.4.0
 
-Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu wersji bazowej **BidRoom 1.4.0** (materiał pomocniczy do sprawozdania). Zmiany objęły warstwę interfejsu klienta **JavaFX** (w tym natywny ciemny/jasny pasek tytułu okna Windows), wygodne automatyczne łączenie w sieci lokalnej (Wi-Fi / LAN / hotspot) oraz trwały czat na żywo między użytkownikami i podczas aukcji z obsługą emotek (migracja Flyway `V005`), bez naruszania logiki wielowątkowej licytacji ani obowiązkowego TLS dla profilu produkcyjnego i adresów publicznych.
+Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu wersji bazowej **BidRoom 1.4.0** (materiał pomocniczy do sprawozdania). Zmiany objęły warstwę interfejsu klienta **JavaFX** (w tym natywny ciemny/jasny pasek tytułu okna Windows), wygodne automatyczne łączenie w sieci lokalnej (Wi-Fi / LAN / hotspot) oraz trwały czat na żywo — ogólny, prywatny 1-na-1 z wyborem użytkowników oraz aukcyjny — z obsługą emotek (migracje Flyway `V005`–`V006`), bez naruszania logiki wielowątkowej licytacji ani obowiązkowego TLS dla profilu produkcyjnego i adresów publicznych.
 
 ---
 
@@ -43,12 +43,14 @@ Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu 
 ## 5. Ciemny pasek tytułu okna Windows (DWM) oraz czat na żywo z emotkami
 
 - **Natywny ciemny/jasny pasek tytułu okna (`WindowTitleBar.java`, `pom.xml`, `client/pom.xml`, `MainController.java`):** dodano integrację z natywnym Windows Desktop Window Manager (`dwmapi.dll` przez `JNA 5.15.0`, atrybuty `DWMWA_USE_IMMERSIVE_DARK_MODE`, `DWMWA_CAPTION_COLOR`, `DWMWA_TEXT_COLOR`). Pasek tytułu głównego okna i wszystkich okien dialogowych automatycznie dopasowuje się do aktywnego motywu (ciemny `#20212B` w trybie ciemnym, jasny `#FFFFFF` w motywie Jasny PK), zachowując natywne ramki Windows i przyciski sterowania oknem.
-- **Trwały czat ogólny i czat na żywo w każdej aukcji (`V005__chat_messages.sql`, `Models.java`, `ChatService.java`, `Dispatcher.java`, `ServerApp.java`):**
-  - dodano migrację Flyway `V005__chat_messages.sql` z tabelą `chat_message` (opcjonalny klucz obcy `auction_id REFERENCES auction(id) ON DELETE CASCADE` rozróżniający czat ogólny od czatu konkretnej aukcji, ograniczenie długości 1–500 znaków i indeksy częściowe),
-  - dodano komendy protokołu `SEND_CHAT` i `GET_CHAT` oraz zdarzenie push `CHAT_MESSAGE` rozsyłane w czasie rzeczywistym (globalnie do zalogowanych użytkowników lub do obserwatorów danej aukcji), z ochroną przed spamem (limit 20 wiadomości / 15 s na użytkownika) i weryfikacją widoczności szkiców.
-- **Interfejs czatu i selektor emotek (`ChatPanel.java`, `ClientGateway.java`, `main.fxml`, `app.css`, `MainController.java`):**
-  - dodano zakładkę **Czat** w menu bocznym (z dynamicznym licznikiem nieprzeczytanych wiadomości `Czat (N)` podczas pobytu na innych ekranach) oraz wbudowany panel **Czat aukcji na żywo** w widoku szczegółów każdej aukcji,
+- **Trwały czat ogólny, prywatny (1-na-1) i czat na żywo w każdej aukcji (`V005__chat_messages.sql`, `V006__direct_chat.sql`, `Models.java`, `ChatService.java`, `Dispatcher.java`, `ServerApp.java`):**
+  - dodano migracje Flyway `V005__chat_messages.sql` oraz `V006__direct_chat.sql` tworzące tabelę `chat_message` z rozróżnieniem trzech zakresów: czat ogólny (`auction_id IS NULL AND recipient_id IS NULL`), prywatna rozmowa 1-na-1 (`recipient_id IS NOT NULL`) oraz czat aukcji (`auction_id REFERENCES auction(id) ON DELETE CASCADE`), wraz z indeksami i ograniczeniem 1–500 znaków,
+  - dodano komendy protokołu `LIST_CHAT_PEERS`, `SEND_CHAT`, `GET_CHAT` oraz zdarzenie push `CHAT_MESSAGE` dostarczane w czasie rzeczywistym (globalnie do zalogowanych, prywatnie wyłącznie do nadawcy i odbiorcy lub do obserwatorów danej aukcji), z listą aktywnych użytkowników (wraz ze statusem online) i ochroną przed spamem (20 wiadomości / 15 s).
+- **Interfejs czatu, wybór użytkowników i selektor emotek (`ChatRoomView.java`, `ChatPanel.java`, `ClientGateway.java`, `main.fxml`, `app.css`, `MainController.java`):**
+  - dodano zakładkę **Czat** z dwukolumnowym układem: po lewej panel **Rozmowy** z wyszukiwarką użytkowników, zielonymi wskaźnikami statusu online, przypiętym **Czatem ogólnym** oraz licznikami nieprzeczytanych wiadomości (także na przycisku `Czat (N)` w menu bocznym), a po prawej panel rozmowy na żywo,
+  - dodano wbudowany panel **Czat aukcji na żywo** w widoku szczegółów każdej aukcji,
   - dodano rozwijany panel **32 emotek** (`😊`) wstawianych w miejsce kursora w polu tekstowym, pełną obsługę Unicode/UTF-8 (`Segoe UI Emoji`), kolorowe awatary, dymki wiadomości własnych/innych, znacznik `ADMIN` oraz style dopasowane do obu motywów (ciemnego i Jasnego PK).
+- **Automatyczny restart serwera po przebudowaniu (`scripts/launch.ps1`, `scripts/assert-server.ps1`):** skrypt `1-Start-serwera.cmd` porównuje datę kompilacji `server-1.4.0.jar` z czasem uruchomienia procesu serwera oraz weryfikuje wsparcie czatu w odpowiedzi `HELLO`, automatycznie restartując przestarzały proces serwera.
 
 ---
 
@@ -57,18 +59,19 @@ Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu 
 | Plik | Najważniejsze zmiany |
 |---|---|
 | `pom.xml`, `client/pom.xml` | Zależność `net.java.dev.jna:jna:5.15.0` dla natywnego paska tytułu okna Windows |
-| `common/src/main/java/pl/edu/bidroom/common/Models.java` | Rekord domenowy `ChatMessage` (czat ogólny i aukcyjny) |
+| `common/src/main/java/pl/edu/bidroom/common/Models.java` | Rekordy domenowe `ChatMessage` i `ChatPeer` (czat ogólny, prywatny i aukcyjny) |
 | `common/src/main/java/pl/edu/bidroom/common/LanDiscovery.java` | Automatyczne wykrywanie serwera w sieci lokalnej (UDP `5002`) i klasyfikacja adresów prywatnych LAN |
 | `common/src/main/java/pl/edu/bidroom/common/RpcConnection.java` | Dopuszczony tryb lokalny w prywatnej sieci LAN przy zachowaniu obowiązkowego TLS dla adresów publicznych |
-| `server/src/main/resources/db/migration/V005__chat_messages.sql` | Migracja Flyway tworząca tabelę `chat_message` z indeksami dla czatu globalnego i aukcyjnego |
-| `server/src/main/java/pl/edu/bidroom/server/service/ChatService.java` | Zapis historii czatu w PostgreSQL, walidacja, rate-limiting oraz sprawdzanie uprawnień do aukcji |
-| `server/src/main/java/pl/edu/bidroom/server/transport/Dispatcher.java` | Obsługa operacji `SEND_CHAT` i `GET_CHAT` |
+| `server/src/main/resources/db/migration/V005__chat_messages.sql`, `V006__direct_chat.sql` | Migracje Flyway tworzące tabelę `chat_message` i obsługę prywatnych rozmów 1-na-1 (`recipient_id`) z indeksami |
+| `server/src/main/java/pl/edu/bidroom/server/service/ChatService.java` | Zapis historii czatu w PostgreSQL, lista użytkowników online (`peers`), walidacja, rate-limiting oraz uprawnienia |
+| `server/src/main/java/pl/edu/bidroom/server/transport/Dispatcher.java` | Obsługa operacji `LIST_CHAT_PEERS`, `SEND_CHAT`, `GET_CHAT` oraz flag czatu w `HELLO` |
 | `server/src/main/java/pl/edu/bidroom/server/ServerConfig.java` | Walidacja profilu `local` na adresach prywatnych LAN i `0.0.0.0` (bez zmian dla `production` i publicznych IP) |
-| `server/src/main/java/pl/edu/bidroom/server/ServerApp.java` | Responder UDP LAN (`ExecutorService`, wątek wirtualny) oraz rozgłaszanie zdarzeń `CHAT_MESSAGE` w czasie rzeczywistym |
-| `scripts/launch.ps1`, `assert-server.ps1`, `start-client.ps1` | Domyślny nasłuch LAN na serwerze, wypisywanie lokalnych IP oraz automatyczne wykrywanie serwera przez klienta |
-| `client/src/main/java/pl/edu/bidroom/client/ClientGateway.java` | Kolejka zdarzeń `CHAT_MESSAGE`, metody `sendChat`, `loadChat`, `pollChatMessages` |
+| `server/src/main/java/pl/edu/bidroom/server/ServerApp.java` | Responder UDP LAN (`ExecutorService`, wątek wirtualny), statusy online użytkowników oraz prywatne/globalne/aukcyjne rozgłaszanie `CHAT_MESSAGE` |
+| `scripts/launch.ps1`, `assert-server.ps1`, `start-client.ps1` | Domyślny nasłuch LAN na serwerze, automatyczne wykrywanie serwera przez klienta oraz auto-restart serwera po nowszej kompilacji JAR |
+| `client/src/main/java/pl/edu/bidroom/client/ClientGateway.java` | Kolejka zdarzeń `CHAT_MESSAGE`, metody `loadChatPeers`, `sendChat`, `loadChat`, `pollChatMessages` |
 | `client/src/main/java/pl/edu/bidroom/client/ui/WindowTitleBar.java` | Natywne ciemne/jasne stylowanie paska tytułu Windows przez DWM API (okno główne i dialogi) |
-| `client/src/main/java/pl/edu/bidroom/client/ui/ChatPanel.java` | Komponent czatu na żywo z dymkami, awatarami, przewijaniem i rozwijaną paletą 32 emotek |
+| `client/src/main/java/pl/edu/bidroom/client/ui/ChatRoomView.java` | Dwukolumnowy widok czatu: lista użytkowników z wyszukiwarką, statusem online i licznikami nieprzeczytanych + okno rozmowy |
+| `client/src/main/java/pl/edu/bidroom/client/ui/ChatPanel.java` | Komponent czatu na żywo (ogólny, prywatny 1-na-1, aukcyjny) z dymkami, awatarami i rozwijaną paletą 32 emotek |
 | `client/src/main/resources/ui/main.fxml` | Pływający pasek `#messageBar` poza `topbar`, `vbarPolicy="ALWAYS"` na `#scroll`, przycisk zakładki `#chatNav` (**Czat**) |
 | `client/src/main/resources/ui/app.css` | Style jasnego motywu PK, `.status-toast`, `.mono-timer`, styl paska przewijania, kart Areny oraz panelu czatu i palety emotek |
 | `client/src/main/java/pl/edu/bidroom/client/ui/ArenaView.java` | Siatka `GridPane`, poziome karty z dużym zdjęciem i lightboxem, aktualizacja w miejscu (`syncAuctions`), eliminacja zbędnych zmian CSS |
@@ -86,5 +89,5 @@ Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu 
 ## 7. Weryfikacja
 
 - **Budowanie i testy jednostkowe:** `scripts/build-project.ps1` (`./mvnw.cmd -B -ntp clean package`) — `BUILD SUCCESS` dla wszystkich 5 modułów (`bidroom`, `common`, `server`, `client`, `loadtest`), wszystkie testy jednostkowe zaliczone (18 testów).
-- **Testy integracyjne PostgreSQL i TLS:** `scripts/test.ps1 -Integration` — `BUILD SUCCESS`, 32 testy integracyjne (`ServerIT` + `TlsIT`, w tym migracja `V005` oraz test czatu z emotkami) zakończone bez błędów.
-- **Testy GUI i layoutu:** `scripts/test-gui.ps1 -LayoutScales` — wynik `GUI_SMOKE_PASSED` dla wszystkich trzech skal DPI (`100%`, `125%`, `150%`), w tym pozytywna weryfikacja braku przesunięcia układu przy wejściu do zakładki **Arena (2–4)**, wysyłania wiadomości na czacie z paletą emotek oraz przegląd zrzutów ekranu.
+- **Testy integracyjne PostgreSQL i TLS:** `scripts/test.ps1 -Integration` — `BUILD SUCCESS`, 32 testy integracyjne (`ServerIT` + `TlsIT`, w tym migracje `V005`–`V006`, lista rozmówców online oraz czat ogólny, prywatny i aukcyjny z emotkami) zakończone bez błędów.
+- **Testy GUI i layoutu:** `scripts/test-gui.ps1 -LayoutScales` — wynik `GUI_SMOKE_PASSED` dla wszystkich trzech skal DPI (`100%`, `125%`, `150%`), w tym pozytywna weryfikacja braku przesunięcia układu przy wejściu do zakładki **Arena (2–4)**, wyboru użytkownika z listy rozmów, wysłania wiadomości prywatnej z emotką oraz przegląd zrzutów ekranu.

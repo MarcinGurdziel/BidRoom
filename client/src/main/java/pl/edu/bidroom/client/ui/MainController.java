@@ -40,8 +40,10 @@ public final class MainController {
     private PhotoViews photos;private ClientGateway gateway;private Stage stage;private Timeline ticker;private Long visibleUser;
     private ShopLookbook lookbook;
     private ArenaView arenaView;
-    private ChatPanel globalChat,auctionChat;
+    private ChatRoomView chatRoomView;
+    private ChatPanel auctionChat;
     private int unreadGlobalChat;
+    private final Map<Long,Integer> unreadDirectChat = new HashMap<>();
     private final LinkedHashSet<UUID> arenaIds = new LinkedHashSet<>();
     private final Map<String,List<Auction>> catalogCache = new HashMap<>();
     private final Map<UUID,Auction> knownAuctions = new LinkedHashMap<>();
@@ -185,7 +187,7 @@ public final class MainController {
                 } else if (event.getCode() == KeyCode.F5) {
                     if (isCatalog()) refreshCatalog();
                     else if (view.equals("arena") && arenaView != null) loadArena();
-                    else if (view.equals("chat") && globalChat != null) globalChat.reload();
+                    else if (view.equals("chat") && chatRoomView != null) chatRoomView.refreshAll();
                     else if (view.equals("detail") && selected != null) openAuction(selected.auctionId());
                     event.consume();
                 }
@@ -286,15 +288,29 @@ public final class MainController {
         }
     }
 
+    private void updateChatNavBadge() {
+        int total = unreadGlobalChat + unreadDirectChat.values().stream().mapToInt(Integer::intValue).sum();
+        String text = total > 0 ? "Czat (" + (total > 99 ? "99+" : total) + ")" : "Czat";
+        if (chatNav != null && !text.equals(chatNav.getText())) chatNav.setText(text);
+        if (chatRoomView != null) chatRoomView.syncUnread(unreadGlobalChat, unreadDirectChat);
+    }
+
     private void resetChatUnread() {
         unreadGlobalChat = 0;
-        if (chatNav != null && !"Czat".equals(chatNav.getText())) chatNav.setText("Czat");
+        unreadDirectChat.clear();
+        updateChatNavBadge();
+    }
+
+    private void clearConversationUnread(Long peerId) {
+        if (peerId == null) unreadGlobalChat = 0;
+        else unreadDirectChat.remove(peerId);
+        updateChatNavBadge();
     }
 
     private void tick() {
         User user=gateway.user();
-        if(user==null&&visibleUser!=null) { visibleUser=null;catalogCache.clear();knownAuctions.clear();arenaIds.clear();lastRenderedCatalog=List.of();globalChat=null;auctionChat=null;resetChatUnread();outbidToast.close();showLogin(false); }
-        else if(user!=null&&!user.id().equals(visibleUser)) { visibleUser=user.id();catalogCache.clear();knownAuctions.clear();arenaIds.clear();lastRenderedCatalog=List.of();globalChat=null;auctionChat=null;resetChatUnread();showCatalog("active"); }
+        if(user==null&&visibleUser!=null) { visibleUser=null;catalogCache.clear();knownAuctions.clear();arenaIds.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;resetChatUnread();outbidToast.close();showLogin(false); }
+        else if(user!=null&&!user.id().equals(visibleUser)) { visibleUser=user.id();catalogCache.clear();knownAuctions.clear();arenaIds.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;resetChatUnread();showCatalog("active"); }
         syncHeader(user);
         wins.tick(user);
         if(user!=null) {
@@ -312,11 +328,11 @@ public final class MainController {
             var incomingChat = gateway.pollChatMessages();
             for (ChatMessage cm : incomingChat) {
                 if (cm.auctionId() == null) {
-                    if (view.equals("chat") && globalChat != null) {
-                        globalChat.appendMessage(cm);
-                    } else if (!user.id().equals(cm.senderId())) {
-                        unreadGlobalChat++;
-                        if (chatNav != null) chatNav.setText("Czat (" + unreadGlobalChat + ")");
+                    boolean handled = view.equals("chat") && chatRoomView != null && chatRoomView.handleIncoming(cm);
+                    if (!handled && !user.id().equals(cm.senderId())) {
+                        if (cm.recipientId() == null) unreadGlobalChat++;
+                        else unreadDirectChat.merge(cm.senderId(), 1, Integer::sum);
+                        updateChatNavBadge();
                     }
                 } else if (view.equals("detail") && auctionChat != null && cm.auctionId().equals(auctionChat.auctionId())) {
                     auctionChat.appendMessage(cm);
@@ -324,7 +340,7 @@ public final class MainController {
             }
         }
         if(view.equals("admin-stats")) monitor.refresh();
-        if(view.equals("chat")&&globalChat!=null) globalChat.syncOnline();
+        if(view.equals("chat")&&chatRoomView!=null) chatRoomView.syncOnline();
         if(view.equals("detail")&&auctionChat!=null) auctionChat.syncOnline();
         if(view.equals("arena")&&arenaView!=null) {
             var arenaUpdates=gateway.pollArenaSnapshots();
@@ -334,7 +350,7 @@ public final class MainController {
         boolean online=gateway.online();
         if(online&&!wasOnline) {
             if(selected!=null) offers.refresh();
-            if(view.equals("chat")&&globalChat!=null) globalChat.reload();
+            if(view.equals("chat")&&chatRoomView!=null) chatRoomView.refreshAll();
             if(view.equals("detail")&&auctionChat!=null) auctionChat.reload();
         }
         wasOnline=online;
@@ -422,14 +438,14 @@ public final class MainController {
     }
     @FXML private void activeCatalog(){showCatalog("active");}@FXML private void arenaView(){showArena();}@FXML private void scheduledCatalog(){showCatalog("scheduled");}@FXML private void biddingCatalog(){showCatalog("bidding");}@FXML private void wonCatalog(){showCatalog("won");}@FXML private void myCatalog(){showCatalog("mine");}@FXML private void historyCatalog(){showCatalog("history");}@FXML private void chatRoom(){showChat();}
     @FXML private void retry(){gateway.retry();message("Ponawianie połączenia…",false);}
-    @FXML private void logout(){run(logoutButton,()->{gateway.logout();return true;},x->{visibleUser=null;arenaIds.clear();catalogCache.clear();knownAuctions.clear();lastRenderedCatalog=List.of();globalChat=null;auctionChat=null;resetChatUnread();stopArena();outbidToast.close();showLogin(false);});}
+    @FXML private void logout(){run(logoutButton,()->{gateway.logout();return true;},x->{visibleUser=null;arenaIds.clear();catalogCache.clear();knownAuctions.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;resetChatUnread();stopArena();outbidToast.close();showLogin(false);});}
 
     private void showChat() {
         if (gateway.user() == null) return;
-        resetChatUnread();
-        if (view.equals("chat") && globalChat != null && !content.getChildren().isEmpty()) {
+        if (view.equals("chat") && chatRoomView != null && !content.getChildren().isEmpty()) {
             scroll.setVvalue(0);
-            globalChat.reload();
+            clearConversationUnread(chatRoomView.selectedPeerId());
+            chatRoomView.refreshAll();
             return;
         }
         stopLookbook();
@@ -447,13 +463,11 @@ public final class MainController {
         selectNav(chatNav);
 
         double chatHeight = Math.clamp(scroll.getViewportBounds().getHeight() - 255, 220.0, 440.0);
-        globalChat = new ChatPanel(
-            gateway, null,
-            "Czat ogólny użytkowników",
-            "Pisz na żywo z innymi zalogowanymi użytkownikami BidRoom — dostępne są także emotki 😊",
-            chatHeight, this::message
+        chatRoomView = new ChatRoomView(
+            gateway, chatHeight, this::message, this::clearConversationUnread
         );
-        content.getChildren().setAll(globalChat);
+        clearConversationUnread(chatRoomView.selectedPeerId());
+        content.getChildren().setAll(chatRoomView);
         scroll.setVvalue(0);
     }
     private boolean isCatalog(){return Set.of("active","scheduled","bidding","won","mine","history").contains(view);}

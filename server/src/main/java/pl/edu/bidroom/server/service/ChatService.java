@@ -3,6 +3,7 @@ package pl.edu.bidroom.server.service;
 import pl.edu.bidroom.common.BusinessException;
 import pl.edu.bidroom.common.Models.Auction;
 import pl.edu.bidroom.common.Models.ChatMessage;
+import pl.edu.bidroom.common.Models.ChatPeer;
 import pl.edu.bidroom.common.Models.User;
 import pl.edu.bidroom.server.persistence.AuctionRepository;
 import pl.edu.bidroom.server.persistence.Database;
@@ -10,14 +11,17 @@ import pl.edu.bidroom.server.persistence.Sql;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -48,8 +52,48 @@ public final class ChatService {
         this.onMessage = listener == null ? msg -> { } : listener;
     }
 
-    public ChatMessage send(User actor, UUID auctionId, String rawBody) throws Exception {
+    public List<ChatPeer> peers(User actor, Set<Long> onlineUserIds) throws Exception {
+        require(actor != null, "AUTH_REQUIRED", "Zaloguj się, aby zobaczyć listę użytkowników.");
+        Set<Long> online = onlineUserIds == null ? Set.of() : onlineUserIds;
+        List<ChatPeer> list = db.read(c -> Sql.list(c,
+            "SELECT u.id, u.login_normalized, u.display_name, u.role, "
+                + "(SELECT MAX(m.created_at) FROM chat_message m "
+                + " WHERE m.auction_id IS NULL AND m.recipient_id IS NOT NULL "
+                + "   AND ((m.sender_id = ? AND m.recipient_id = u.id) OR (m.sender_id = u.id AND m.recipient_id = ?))) AS last_at "
+                + "FROM app_user u "
+                + "WHERE u.enabled = true AND u.id <> ? "
+                + "ORDER BY u.display_name ASC, u.id ASC LIMIT 200",
+            rs -> {
+                long id = rs.getLong("id");
+                Timestamp lastTs = rs.getTimestamp("last_at");
+                return new ChatPeer(
+                    id,
+                    rs.getString("login_normalized"),
+                    rs.getString("display_name"),
+                    "ADMIN".equals(rs.getString("role")),
+                    online.contains(id),
+                    lastTs == null ? null : lastTs.toInstant()
+                );
+            },
+            actor.id(), actor.id(), actor.id()
+        ));
+        List<ChatPeer> sorted = new ArrayList<>(list);
+        sorted.sort(Comparator
+            .comparing(ChatPeer::lastMessageAt, Comparator.nullsLast(Comparator.reverseOrder()))
+            .thenComparing(ChatPeer::online, Comparator.reverseOrder())
+            .thenComparing(p -> p.displayName() == null ? "" : p.displayName(), String.CASE_INSENSITIVE_ORDER)
+            .thenComparingLong(ChatPeer::id));
+        return sorted;
+    }
+
+    public ChatMessage send(User actor, UUID auctionId, Long recipientId, String rawBody) throws Exception {
         require(actor != null, "AUTH_REQUIRED", "Zaloguj się, aby pisać na czacie.");
+        require(auctionId == null || recipientId == null, "BAD_REQUEST",
+            "Wiadomość może dotyczyć czatu ogólnego, aukcji albo konkretnego użytkownika.");
+        if (recipientId != null) {
+            require(!recipientId.equals(actor.id()), "VALIDATION_ERROR",
+                "Nie możesz wysłać prywatnej wiadomości do samego siebie.");
+        }
         String body = sanitize(rawBody);
         require(!body.isEmpty() && body.length() <= MAX_BODY_LENGTH, "VALIDATION_ERROR",
             "Wiadomość musi mieć od 1 do " + MAX_BODY_LENGTH + " znaków.");
@@ -58,22 +102,32 @@ public final class ChatService {
         Instant now = clock.instant();
         ChatMessage saved = db.transaction(c -> {
             User active = auth.active(c, actor.id(), false);
+            String recipientName = null;
             if (auctionId != null) {
                 Auction auction = auctions.get(c, auctionId, false);
                 AuctionRepository.visible(auction, active);
+            } else if (recipientId != null) {
+                User target = auth.active(c, recipientId, false);
+                recipientName = target.displayName();
             }
             try (var ps = c.prepareStatement(
-                "INSERT INTO chat_message(auction_id, sender_id, body, created_at) VALUES (?, ?, ?, ?) RETURNING id, created_at")) {
+                "INSERT INTO chat_message(auction_id, recipient_id, sender_id, body, created_at) "
+                    + "VALUES (?, ?, ?, ?, ?) RETURNING id, created_at")) {
                 if (auctionId == null) ps.setNull(1, Types.OTHER);
                 else ps.setObject(1, auctionId);
-                ps.setLong(2, active.id());
-                ps.setString(3, body);
-                ps.setObject(4, now.atOffset(java.time.ZoneOffset.UTC));
+                if (recipientId == null) ps.setNull(2, Types.BIGINT);
+                else ps.setLong(2, recipientId);
+                ps.setLong(3, active.id());
+                ps.setString(4, body);
+                ps.setObject(5, now.atOffset(java.time.ZoneOffset.UTC));
                 try (ResultSet rs = ps.executeQuery()) {
                     rs.next();
                     long id = rs.getLong("id");
                     Instant createdAt = rs.getTimestamp("created_at").toInstant();
-                    return new ChatMessage(id, auctionId, active.id(), active.displayName(), active.admin(), body, createdAt);
+                    return new ChatMessage(
+                        id, auctionId, recipientId, recipientName,
+                        active.id(), active.displayName(), active.admin(), body, createdAt
+                    );
                 }
             }
         });
@@ -81,27 +135,43 @@ public final class ChatService {
         return saved;
     }
 
-    public List<ChatMessage> history(User actor, UUID auctionId, int limit) throws Exception {
+    public List<ChatMessage> history(User actor, UUID auctionId, Long peerId, int limit) throws Exception {
         require(actor != null, "AUTH_REQUIRED", "Zaloguj się, aby odczytać czat.");
+        require(auctionId == null || peerId == null, "BAD_REQUEST",
+            "Wybierz czat ogólny, aukcję albo jednego rozmówcę.");
+        if (peerId != null) {
+            require(!peerId.equals(actor.id()), "VALIDATION_ERROR",
+                "Wybierz innego użytkownika do rozmowy prywatnej.");
+        }
         int bounded = Math.clamp(limit, 1, 100);
         return db.read(c -> {
             if (auctionId != null) {
                 Auction auction = auctions.get(c, auctionId, false);
                 AuctionRepository.visible(auction, actor);
+            } else if (peerId != null) {
+                auth.active(c, peerId, false);
             }
             List<ChatMessage> newestFirst;
-            if (auctionId == null) {
+            String baseSelect =
+                "SELECT m.id, m.auction_id, m.recipient_id, r.display_name AS recipient_name, "
+                    + "m.sender_id, u.display_name AS sender_name, u.role, m.body, m.created_at "
+                    + "FROM chat_message m "
+                    + "JOIN app_user u ON u.id = m.sender_id "
+                    + "LEFT JOIN app_user r ON r.id = m.recipient_id ";
+            if (auctionId != null) {
                 newestFirst = Sql.list(c,
-                    "SELECT m.id, m.auction_id, m.sender_id, u.display_name, u.role, m.body, m.created_at "
-                        + "FROM chat_message m JOIN app_user u ON u.id = m.sender_id "
-                        + "WHERE m.auction_id IS NULL ORDER BY m.id DESC LIMIT ?",
-                    ChatService::map, bounded);
+                    baseSelect + "WHERE m.auction_id = ? AND m.recipient_id IS NULL ORDER BY m.id DESC LIMIT ?",
+                    ChatService::map, auctionId, bounded);
+            } else if (peerId != null) {
+                newestFirst = Sql.list(c,
+                    baseSelect + "WHERE m.auction_id IS NULL AND m.recipient_id IS NOT NULL "
+                        + "AND ((m.sender_id = ? AND m.recipient_id = ?) OR (m.sender_id = ? AND m.recipient_id = ?)) "
+                        + "ORDER BY m.id DESC LIMIT ?",
+                    ChatService::map, actor.id(), peerId, peerId, actor.id(), bounded);
             } else {
                 newestFirst = Sql.list(c,
-                    "SELECT m.id, m.auction_id, m.sender_id, u.display_name, u.role, m.body, m.created_at "
-                        + "FROM chat_message m JOIN app_user u ON u.id = m.sender_id "
-                        + "WHERE m.auction_id = ? ORDER BY m.id DESC LIMIT ?",
-                    ChatService::map, auctionId, bounded);
+                    baseSelect + "WHERE m.auction_id IS NULL AND m.recipient_id IS NULL ORDER BY m.id DESC LIMIT ?",
+                    ChatService::map, bounded);
             }
             List<ChatMessage> chronological = new ArrayList<>(newestFirst);
             Collections.reverse(chronological);
@@ -129,11 +199,15 @@ public final class ChatService {
     }
 
     private static ChatMessage map(ResultSet rs) throws SQLException {
+        long rawRecipient = rs.getLong("recipient_id");
+        Long recipientId = rs.wasNull() ? null : rawRecipient;
         return new ChatMessage(
             rs.getLong("id"),
             rs.getObject("auction_id", UUID.class),
+            recipientId,
+            rs.getString("recipient_name"),
             rs.getLong("sender_id"),
-            rs.getString("display_name"),
+            rs.getString("sender_name"),
             "ADMIN".equals(rs.getString("role")),
             rs.getString("body"),
             rs.getTimestamp("created_at").toInstant()

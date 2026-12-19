@@ -594,6 +594,46 @@ class ServerIT {
         assertEquals(1,auctionHistory.size());
         assertEquals(auctionText,auctionHistory.get(0).path("body").asText());
         assertEquals(1,bob.request("GET_CHAT",Map.of("limit",50)).checked().path("items").size());
+
+        BlockingQueue<Wire> charlieEvents=new LinkedBlockingQueue<>();
+        RpcConnection charlie=new RpcConnection("127.0.0.1",server.port(),false,charlieEvents::add);sockets.add(charlie);
+        charlie.request("HELLO",Map.of()).checked();
+        charlie.request("REGISTER",new Registration("chat_charlie","Charlie Obserwator",password)).checked();
+        charlie.request("LOGIN",new Credentials("chat_charlie",password)).checked();
+
+        var peers=alice.request("LIST_CHAT_PEERS",Map.of()).checked().path("items");
+        List<ChatPeer> peerList=new ArrayList<>();
+        for(JsonNode n:peers) peerList.add(Json.read(n,ChatPeer.class));
+        assertTrue(peerList.stream().noneMatch(p->"chat_alice".equals(p.login())),"Lista rozmówców nie powinna zawierać samego siebie");
+        ChatPeer bobPeer=peerList.stream().filter(p->"chat_bob".equals(p.login())).findFirst().orElseThrow();
+        assertTrue(bobPeer.online(),"Zalogowany Bob powinien być widoczny jako online");
+
+        Long aliceId=Json.read(bob.request("LIST_CHAT_PEERS",Map.of()).checked().path("items").valueStream()
+            .filter(n->"chat_alice".equals(n.path("login").asText())).findFirst().orElseThrow(),ChatPeer.class).id();
+        assertEquals("VALIDATION_ERROR",alice.request("SEND_CHAT",Map.of("recipientId",aliceId,"body","Do siebie")).error().code());
+        assertEquals("BAD_REQUEST",alice.request("SEND_CHAT",Map.of("auctionId",live.auctionId(),"recipientId",bobPeer.id(),"body","Konflikt")).error().code());
+
+        String dmText="Hej Bob prywatnie! 💬💖";
+        ChatMessage sentDm=Json.read(alice.request("SEND_CHAT",Map.of("recipientId",bobPeer.id(),"body",dmText)).checked(),ChatMessage.class);
+        assertNull(sentDm.auctionId());
+        assertEquals(bobPeer.id(),sentDm.recipientId());
+        assertEquals(dmText,sentDm.body());
+
+        Wire bobDmPush=null;
+        long dmDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(bobDmPush==null&&System.nanoTime()<dmDeadline) {
+            Wire ev=bobEvents.poll(200,TimeUnit.MILLISECONDS);
+            if(ev!=null&&"CHAT_MESSAGE".equals(ev.eventType())&&bobPeer.id().equals(ev.payload().path("recipientId").asLong())) bobDmPush=ev;
+        }
+        assertNotNull(bobDmPush,"Odbiorca powinien otrzymać prywatną wiadomość w czasie rzeczywistym");
+        assertEquals(dmText,bobDmPush.payload().path("body").asText());
+        assertNull(charlieEvents.poll(350,TimeUnit.MILLISECONDS),"Osoba trzecia nie może otrzymać cudzej wiadomości prywatnej");
+
+        var dmHistoryBob=bob.request("GET_CHAT",Map.of("peerId",aliceId,"limit",50)).checked().path("items");
+        assertEquals(1,dmHistoryBob.size());
+        assertEquals(dmText,dmHistoryBob.get(0).path("body").asText());
+        assertEquals(0,charlie.request("GET_CHAT",Map.of("peerId",aliceId,"limit",50)).checked().path("items").size());
+        assertEquals(1,bob.request("GET_CHAT",Map.of("limit",50)).checked().path("items").size());
     }
 }
 

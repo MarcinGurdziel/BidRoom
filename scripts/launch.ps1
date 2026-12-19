@@ -77,9 +77,20 @@ if(Test-Path -LiteralPath $serverIdFile) {
     }
 }
 if($running) {
-    try { & "$PSScriptRoot/assert-server.ps1" -ExpectedVersion '1.4.0' }
+    $builtJar = Join-Path $ProjectRoot 'server/target/server-1.4.0.jar'
+    if (Test-Path -LiteralPath $builtJar) {
+        $jarTime = (Get-Item -LiteralPath $builtJar).LastWriteTime
+        if ($jarTime -gt $process.StartTime) {
+            Write-Output 'Wykryto nowsza kompilacje serwera BidRoom — restartuje serwer...'
+            & "$PSScriptRoot/stop-server.ps1"
+            $running = $false
+        }
+    }
+}
+if($running) {
+    try { & "$PSScriptRoot/assert-server.ps1" -ExpectedVersion '1.4.0' -RequireDirectChat }
     catch {
-        Write-Output 'Wykryto starsza wersje serwera BidRoom — restartuje do wersji 1.4.0...'
+        Write-Output 'Wykryto starsza wersje serwera BidRoom — restartuje do aktualnej wersji 1.4.0...'
         & "$PSScriptRoot/stop-server.ps1"
         $running=$false
     }

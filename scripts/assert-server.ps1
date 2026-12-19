@@ -1,4 +1,4 @@
-﻿param([int]$Port=5001,[string]$ExpectedVersion='',[string]$ServerHost='127.0.0.1',[int]$TimeoutMs=2500)
+﻿param([int]$Port=5001,[string]$ExpectedVersion='',[string]$ServerHost='127.0.0.1',[int]$TimeoutMs=2500,[switch]$RequireDirectChat)
 $ErrorActionPreference='Stop'
 # Check the actual BidRoom protocol, not merely an open TCP port.
 $tcp=[Net.Sockets.TcpClient]::new()
@@ -22,6 +22,7 @@ try {
     $response=[Text.Encoding]::UTF8.GetString((Read-FrameBytes $length)) | ConvertFrom-Json
     if($response.protocolVersion -ne 2 -or $response.requestId -ne $requestId -or $response.kind -ne 'RESPONSE' -or $response.ok -ne $true){throw 'Nieprawidlowa odpowiedz BidRoom'}
     if($ExpectedVersion -and $response.payload.serverVersion -ne $ExpectedVersion){throw "Inna wersja serwera: $($response.payload.serverVersion) (oczekiwano $ExpectedVersion)"}
+    if($RequireDirectChat -and $response.payload.directChat -ne $true){throw 'Starsza kompilacja serwera bez obslugi czatu prywatnego'}
 } catch {
     throw "Serwer BidRoom nie jest gotowy pod adresem ${ServerHost}:${Port} ($($_.Exception.Message)). Najpierw uruchom 1-Start-serwera.cmd i poczekaj na SERWER GOTOWY. Szczegoly awarii: USERPROFILE/BidRoomData/server/console-error.log."
 } finally { $tcp.Dispose() }
