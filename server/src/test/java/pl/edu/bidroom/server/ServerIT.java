@@ -635,5 +635,41 @@ class ServerIT {
         assertEquals(0,charlie.request("GET_CHAT",Map.of("peerId",aliceId,"limit",50)).checked().path("items").size());
         assertEquals(1,bob.request("GET_CHAT",Map.of("limit",50)).checked().path("items").size());
     }
+
+    @Test void adminLogsEnrichUserContextSupportSearchAndPushLiveUpdates() throws Exception {
+        BlockingQueue<Wire> adminEvents=new LinkedBlockingQueue<>();
+        RpcConnection admin=new RpcConnection("127.0.0.1",server.port(),false,adminEvents::add);sockets.add(admin);
+        admin.request("HELLO",Map.of()).checked();
+        admin.request("LOGIN",new Credentials("admin_test",password)).checked();
+        adminEvents.clear();
+
+        RpcConnection bad=connect();
+        assertEquals("INVALID_CREDENTIALS",bad.request("LOGIN",new Credentials("nieistniejacy_user","zlehaslo123456")).error().code());
+        RpcConnection marcin=user("log_marcin");
+        Auction a=published(marcin);
+        assertNotNull(a.auctionId());
+
+        boolean gotPush=false;
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(4);
+        while(!gotPush&&System.nanoTime()<deadline) {
+            Wire ev=adminEvents.poll(200,TimeUnit.MILLISECONDS);
+            if(ev!=null&&"ADMIN_LOG_UPDATED".equals(ev.eventType())) gotPush=true;
+        }
+        assertTrue(gotPush,"Administrator powinien otrzymać zdarzenie ADMIN_LOG_UPDATED w czasie rzeczywistym");
+
+        eventually(()->{
+            try {
+                var byUser=admin.request("ADMIN_GET_LOGS",Map.of("userId","log_marcin","pageSize",20)).checked().path("items");
+                boolean hasLogin=byUser.valueStream().anyMatch(n->"LOGIN".equals(n.path("eventType").asText())
+                    &&"log_marcin".equals(n.path("userLogin").asText())
+                    &&n.path("message").asText().contains("@log_marcin"));
+                boolean hasPublish=byUser.valueStream().anyMatch(n->"AUCTION_PUBLISHED".equals(n.path("eventType").asText())
+                    &&n.path("auctionNumber").asLong()==a.auctionNumber());
+                var failed=admin.request("ADMIN_GET_LOGS",Map.of("level","WARN","query","nieistniejacy_user","pageSize",10)).checked().path("items");
+                boolean hasFailed=failed.valueStream().anyMatch(n->"LOGIN_FAILED".equals(n.path("eventType").asText()));
+                return hasLogin&&hasPublish&&hasFailed;
+            } catch(Exception e) { return false; }
+        });
+    }
 }
 

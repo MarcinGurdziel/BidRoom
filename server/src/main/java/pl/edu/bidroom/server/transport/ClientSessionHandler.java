@@ -18,7 +18,7 @@ public final class ClientSessionHandler implements Callable<Void>,AutoCloseable 
     private final AtomicBoolean closed=new AtomicBoolean();private final Consumer<ClientSessionHandler> completion;
     private final Consumer<Exception> infrastructureFailure;
     private volatile Future<?> writer;private volatile long writingSince;
-    public volatile Long userId;public volatile String token;public boolean hello;
+    public volatile Long userId;public volatile boolean admin;public volatile String userLogin,userDisplayName;public volatile String token;public boolean hello;
     public final Set<UUID> subscriptions=ConcurrentHashMap.newKeySet();
     public ClientSessionHandler(Socket socket,Dispatcher dispatcher,ExecutorService executor,Semaphore budget,Consumer<ClientSessionHandler> completion,Consumer<Exception> failure) { this(socket,dispatcher,executor,budget,completion,failure,new TaskRegistry()); }
     public ClientSessionHandler(Socket socket,Dispatcher dispatcher,ExecutorService executor,Semaphore budget,Consumer<ClientSessionHandler> completion,Consumer<Exception> failure,TaskRegistry tasks) {

@@ -906,3 +906,55 @@
     -fx-border-color: #003571;
     -fx-text-fill: #003571;
 }
+.toggle-button.logs-live-toggle:selected {
+    -fx-background-color: #1F3D33;
+    -fx-border-color: -room-mint;
+    -fx-text-fill: -room-mint;
+}
+.mono-cell {
+    -fx-font-family: "Consolas", "Cascadia Mono", "Courier New", monospace;
+    -fx-font-size: 12px;
+}
+.log-badge {
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 2 7;
+    -fx-background-radius: 6;
+}
+.log-badge-server { -fx-background-color: #1F3647; -fx-text-fill: -room-cyan; }
+.log-badge-client { -fx-background-color: #362C4E; -fx-text-fill: -room-violet; }
+.log-badge-info   { -fx-background-color: #203A35; -fx-text-fill: -room-mint; }
+.log-badge-warn   { -fx-background-color: #463522; -fx-text-fill: -room-amber; }
+.log-badge-error  { -fx-background-color: #4D2631; -fx-text-fill: -room-danger; }
+.log-detail-card {
+    -fx-padding: 13 15;
+}
+.log-meta-chip {
+    -fx-background-color: -room-nav;
+    -fx-border-color: -room-border;
+    -fx-border-width: 1;
+    -fx-background-radius: 6;
+    -fx-border-radius: 6;
+    -fx-padding: 3 8;
+    -fx-font-size: 11px;
+    -fx-text-fill: -room-text;
+}
+.log-detail-message {
+    -fx-font-family: "Consolas", "Segoe UI", monospace;
+    -fx-font-size: 12px;
+}
+.light-theme .toggle-button.logs-live-toggle:selected {
+    -fx-background-color: #DDF3E8;
+    -fx-border-color: #187447;
+    -fx-text-fill: #187447;
+}
+.light-theme .log-badge-server { -fx-background-color: #DCF0FA; -fx-text-fill: #006B9A; }
+.light-theme .log-badge-client { -fx-background-color: #EFE4F7; -fx-text-fill: #6B328A; }
+.light-theme .log-badge-info   { -fx-background-color: #DDF3E8; -fx-text-fill: #187447; }
+.light-theme .log-badge-warn   { -fx-background-color: #FDEBD0; -fx-text-fill: #9A4E04; }
+.light-theme .log-badge-error  { -fx-background-color: #FBE4E8; -fx-text-fill: #A91E32; }
+.light-theme .log-meta-chip {
+    -fx-background-color: #F4F7FB;
+    -fx-border-color: -room-border;
+    -fx-text-fill: #14243A;
+}

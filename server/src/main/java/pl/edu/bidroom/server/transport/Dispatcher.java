@@ -34,24 +34,81 @@ public final class Dispatcher {
         JsonNode p=request.payload();require(p!=null&&p.isObject(),"BAD_REQUEST","Nieprawidłowe dane polecenia.");String op=request.operation();
         if(op.equals("HELLO")) { session.hello=true;return ok(id,Map.of("serverVersion","1.4.0","maxClients",config.maxClients(),"maxLiveAuctions",config.maxAuctions(),"available",true,"winNotices",true,"chat",chat!=null,"directChat",chat!=null)); }
         if(op.equals("PING"))return ok(id,Map.of("available",true));
-        if(op.equals("REGISTER")) { limiter.check(session.address());return ok(id,auth.register(Json.read(p,Registration.class))); }
+        if(op.equals("REGISTER")) {
+            limiter.check(session.address());
+            User registered=auth.register(Json.read(p,Registration.class));
+            logs.record("INFO","REGISTER",registered.id(),null,"Nowe konto: "+registered.displayName()+" (@"+registered.login()+", #"+registered.id()+") z "+session.address());
+            return ok(id,registered);
+        }
         if(op.equals("LOGIN")) {
-            limiter.check(session.address());AuthService.Login login=auth.login(Json.read(p,Credentials.class));
+            limiter.check(session.address());
+            Credentials creds=Json.read(p,Credentials.class);
+            AuthService.Login login;
+            try { login=auth.login(creds); }
+            catch(BusinessException ex) {
+                String handle=creds.login()==null?"?":creds.login().strip();
+                logs.record("WARN","LOGIN_FAILED",null,null,"Nieudane logowanie @"+handle+" z "+session.address()+" ("+ex.code()+")");
+                throw ex;
+            }
             if(session.userId!=null) { reports.clear(session.userId);photos.clear(session.userId); }
             var oldSubs=List.copyOf(session.subscriptions);
-            auth.logout(session.token);session.subscriptions.clear();session.token=login.token();session.userId=login.user().id();
+            auth.logout(session.token);session.subscriptions.clear();session.token=login.token();
+            User logged=login.user();
+            session.userId=logged.id();session.admin=logged.admin();session.userLogin=logged.login();session.userDisplayName=logged.displayName();
             oldSubs.forEach(watcherNotifier);
-            logs.record("LOGIN","Uwierzytelniono użytkownika.");return ok(id,login);
+            logs.record("INFO","LOGIN",logged.id(),null,"Zalogowano: "+logged.displayName()+" (@"+logged.login()+", "+(logged.admin()?"ADMIN":"USER")+") z "+session.address());
+            return ok(id,login);
         }
-        if(op.equals("SESSION_RESUME")) { String token=string(p,"token",256);User user=auth.authenticate(token);session.token=token;session.userId=user.id();session.subscriptions.clear();return ok(id,Map.of("user",user)); }
-        User user=auth.authenticate(session.token);session.userId=user.id();
+        if(op.equals("SESSION_RESUME")) {
+            String token=string(p,"token",256);User user=auth.authenticate(token);
+            session.token=token;session.userId=user.id();session.admin=user.admin();session.userLogin=user.login();session.userDisplayName=user.displayName();
+            session.subscriptions.clear();
+            logs.record("INFO","SESSION_RESUME",user.id(),null,"Wznowiono sesję: "+user.displayName()+" (@"+user.login()+") z "+session.address());
+            return ok(id,Map.of("user",user));
+        }
+        User user=auth.authenticate(session.token);session.userId=user.id();session.admin=user.admin();session.userLogin=user.login();session.userDisplayName=user.displayName();
         if(op.startsWith("ADMIN_"))require(user.admin(),"FORBIDDEN","Wymagane uprawnienia administratora.");
         switch(op) {
-            case "LOGOUT" -> { var oldSubs=List.copyOf(session.subscriptions);auth.logout(session.token);reports.clear(user.id());photos.clear(user.id());session.token=null;session.userId=null;session.subscriptions.clear();oldSubs.forEach(watcherNotifier);return ok(id,Map.of()); }
+            case "LOGOUT" -> {
+                var oldSubs=List.copyOf(session.subscriptions);
+                auth.logout(session.token);reports.clear(user.id());photos.clear(user.id());
+                session.token=null;session.userId=null;session.admin=false;session.userLogin=null;session.userDisplayName=null;
+                session.subscriptions.clear();oldSubs.forEach(watcherNotifier);
+                logs.record("INFO","LOGOUT",user.id(),null,"Wylogowano: "+user.displayName()+" (@"+user.login()+") z "+session.address());
+                return ok(id,Map.of());
+            }
             case "CREATE_DRAFT","UPDATE_DRAFT" -> { return auctions.mutate(user,id,op,Json.read(p,Draft.class)); }
-            case "PUBLISH_AUCTION" -> { return auctions.mutate(user,id,op,Json.read(p,Publish.class)); }
-            case "PLACE_BID" -> { return auctions.mutate(user,id,op,Json.read(p,PlaceBid.class)); }
-            case "CANCEL_AUCTION" -> { return auctions.mutate(user,id,op,Json.read(p,Cancel.class)); }
+            case "PUBLISH_AUCTION" -> {
+                Publish pub=Json.read(p,Publish.class);
+                Wire res=auctions.mutate(user,id,op,pub);
+                if(Boolean.TRUE.equals(res.ok())) {
+                    long num=res.payload().path("auctionNumber").asLong();
+                    String title=res.payload().path("title").asText("");
+                    logs.record("INFO","AUCTION_PUBLISHED",user.id(),pub.auctionId(),user.displayName()+" (@"+user.login()+") opublikował(a) aukcję #"+num+" („"+title+"”)");
+                }
+                return res;
+            }
+            case "PLACE_BID" -> {
+                PlaceBid bid=Json.read(p,PlaceBid.class);
+                Wire res=auctions.mutate(user,id,op,bid);
+                if(Boolean.TRUE.equals(res.ok())) {
+                    JsonNode auc=res.payload().path("auction");
+                    long num=auc.path("auctionNumber").asLong();
+                    String title=auc.path("title").asText("");
+                    logs.record("INFO","BID_PLACED",user.id(),bid.auctionId(),user.displayName()+" (@"+user.login()+") złożył(a) ofertę "+bid.amount()+" pkt na aukcji #"+num+(title.isBlank()?"":" („"+title+"”)"));
+                }
+                return res;
+            }
+            case "CANCEL_AUCTION" -> {
+                Cancel cancel=Json.read(p,Cancel.class);
+                Wire res=auctions.mutate(user,id,op,cancel);
+                if(Boolean.TRUE.equals(res.ok())) {
+                    long num=res.payload().path("auctionNumber").asLong();
+                    String reason=cancel.reason()==null||cancel.reason().isBlank()?"brak powodu":cancel.reason();
+                    logs.record("WARN","AUCTION_CANCELLED",user.id(),cancel.auctionId(),user.displayName()+" (@"+user.login()+") anulował(a) aukcję #"+num+" — "+reason);
+                }
+                return res;
+            }
             case "GET_COMMAND_RESULT" -> { return ok(id,db.read(c->commands.result(c,user.id(),uuid(p,"commandRequestId")))); }
             case "GET_WIN_NOTICE" -> {
                 WinNotice win=db.read(c->auctions.repository().unreadWin(c,user.id()));
@@ -120,7 +177,15 @@ public final class Dispatcher {
                 // Hashing is bounded and performed without holding a pooled connection.
                 PasswordHasher.Hash hash=input instanceof NewUser n?auth.hash(n.password()):null;
                 var outcome=db.transaction(c->{Sql.advisory(c,AuthService.ADMIN_LOCK);User active=auth.active(c,user.id(),true);return commands.execute(c,active,id,op,input,()->input instanceof NewUser n?auth.adminCreate(c,active,n,hash):auth.setStatus(c,active,(UserStatus)input));});
-                if(input instanceof UserStatus s&&!s.enabled()&&Boolean.TRUE.equals(outcome.response().ok()))auth.revoke(s.userId());
+                if(Boolean.TRUE.equals(outcome.response().ok())) {
+                    if(input instanceof NewUser n) {
+                        logs.record("INFO","ADMIN_CREATE_USER",user.id(),null,"Administrator @"+user.login()+" utworzył konto @"+n.login()+" ("+n.role()+")");
+                    } else if(input instanceof UserStatus s) {
+                        if(!s.enabled()) auth.revoke(s.userId());
+                        String reason=s.reason()==null||s.reason().isBlank()?"":" — "+s.reason();
+                        logs.record("WARN","ADMIN_USER_STATUS",user.id(),null,"Administrator @"+user.login()+(s.enabled()?" odblokował":" zablokował")+" konto #"+s.userId()+reason);
+                    }
+                }
                 return outcome.response();
             }
             case "ADMIN_LIST_USERS" -> {
@@ -134,8 +199,8 @@ public final class Dispatcher {
                 var order=order(p,LogService.LogOrder.RECEIVED_AT);
                 Instant now=clock.instant(),to=instant(p,"to",now);
                 Instant cutoff=to.isBefore(now)?to:now;
-                var rows=logs.query(optional(p,"origin","",10),optional(p,"userId","",36),optional(p,"auctionId","",36),
-                    optional(p,"level","",10),instant(p,"from",Instant.parse("2000-01-01T00:00:00Z")),
+                var rows=logs.query(optional(p,"origin","",10),optional(p,"userId","",64),optional(p,"auctionId","",40),
+                    optional(p,"level","",10),optional(p,"query","",120),instant(p,"from",Instant.parse("2000-01-01T00:00:00Z")),
                     cutoff,order,descending(p,true),offset,size+1);
                 return page(id,rows,offset,size,Map.of("asOf",cutoff.toString()));
             }

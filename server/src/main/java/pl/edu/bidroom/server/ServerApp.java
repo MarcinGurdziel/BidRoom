@@ -24,6 +24,7 @@ public final class ServerApp implements AutoCloseable {
     private final Set<ClientSessionHandler> clients=ConcurrentHashMap.newKeySet();
     private final Semaphore clientSlots;private final Semaphore bytes=new Semaphore(16*1024*1024);
     private final AtomicBoolean closed=new AtomicBoolean();private volatile boolean healthy=true;
+    private final java.util.concurrent.atomic.AtomicLong lastAdminLogPush=new java.util.concurrent.atomic.AtomicLong();
     public ServerApp(ServerConfig config,Clock clock) throws Exception {
         this.config=config;this.clock=clock;config.validate();clientSlots=new Semaphore(config.maxClients());
         try {
@@ -36,7 +37,7 @@ public final class ServerApp implements AutoCloseable {
             auth=new AuthService(db,clock);auth.bootstrap(config.adminLogin(),config.adminPassword());
             CommandService commands=new CommandService(clock,config.hmacSecret());
             auctions=new AuctionService(db,auth,commands,clock,config.maxAuctions(),tasks);auctions.onFailure(this::unavailable);
-            logs=new LogService(db,config.dataDir(),tasks,clock);tasks.onEvent(logs::record);reports=new ReportService(db,auctions.repository(),config.dataDir(),clock,logs,tasks);photos=new PhotoService(db,auth,auctions,commands,clock);
+            logs=new LogService(db,config.dataDir(),tasks,clock);logs.onSaved(this::notifyAdminLogs);tasks.onEvent(logs::record);reports=new ReportService(db,auctions.repository(),config.dataDir(),clock,logs,tasks);photos=new PhotoService(db,auth,auctions,commands,clock);
             chat=new ChatService(db,auth,auctions.repository(),clock);chat.onMessage(this::broadcastChat);
             auctions.onSnapshot(this::broadcast);
             auctions.onOutbid(this::notifyOutbid);
@@ -95,9 +96,9 @@ public final class ServerApp implements AutoCloseable {
             try {
                 Socket socket=listener.accept();
                 if(!clientSlots.tryAcquire()) { socket.close();continue; }
-                ClientSessionHandler client=new ClientSessionHandler(socket,dispatcher,executor,bytes,c->{var subs=List.copyOf(c.subscriptions);c.subscriptions.clear();clients.remove(c);clientSlots.release();subs.forEach(this::notifyWatchers);logs.record("CLIENT_DISCONNECTED","Zamknięto połączenie klienta.");},this::unavailable,tasks);
+                ClientSessionHandler client=new ClientSessionHandler(socket,dispatcher,executor,bytes,c->{var subs=List.copyOf(c.subscriptions);c.subscriptions.clear();clients.remove(c);clientSlots.release();subs.forEach(this::notifyWatchers);String who=c.userId!=null?c.userDisplayName+" (@"+c.userLogin+", #"+c.userId+") z "+c.address():"niezalogowany klient z "+c.address();logs.record("INFO","CLIENT_DISCONNECTED",c.userId,null,"Rozłączono: "+who);},this::unavailable,tasks);
                 clients.add(client);
-                try { executor.submit(tasks.track("CLIENT","połączenie",client));logs.record("CLIENT_CONNECTED","Przyjęto połączenie klienta."); }
+                try { executor.submit(tasks.track("CLIENT","połączenie",client));logs.record("INFO","CLIENT_CONNECTED",null,null,"Nowe połączenie TCP z "+client.address()); }
                 catch(RejectedExecutionException e) { client.close();clients.remove(client);clientSlots.release(); }
             } catch(IOException e) { if(!closed.get())unavailable(e);break; }
         }
@@ -144,6 +145,16 @@ public final class ServerApp implements AutoCloseable {
                 client.send(Wire.event("OWNER_AUCTION_ENDED",clock.instant(),ended));
             }
             if(client.subscriptions.contains(auction.auctionId()))client.send(Wire.event("AUCTION_SNAPSHOT",clock.instant(),auction));
+        }
+    }
+    private void notifyAdminLogs() {
+        long now=System.nanoTime();
+        long prev=lastAdminLogPush.get();
+        if(now-prev<TimeUnit.MILLISECONDS.toNanos(300)) return;
+        if(!lastAdminLogPush.compareAndSet(prev,now)) return;
+        Wire event=Wire.event("ADMIN_LOG_UPDATED",clock.instant(),Map.of());
+        for(ClientSessionHandler client:clients) {
+            if(client.userId!=null&&client.admin) client.send(event);
         }
     }
     private Set<Long> onlineUserIds() {

@@ -1,5 +1,6 @@
 package pl.edu.bidroom.client.ui;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import pl.edu.bidroom.common.Models.Auction;
 import pl.edu.bidroom.common.Models.Bid;
 import pl.edu.bidroom.common.Models.Status;
@@ -57,6 +58,76 @@ public final class CsvExporter {
                 String.valueOf(b.bidderId()),
                 String.valueOf(b.amount()),
                 formatDate.apply(b.acceptedAt()));
+        }
+        return sb.toString();
+    }
+
+    public static String logsCsv(List<JsonNode> logs,
+                                 Function<String, String> formatDate,
+                                 Function<String, String> eventLabel,
+                                 Function<JsonNode, String> userLabel) {
+        StringBuilder sb = new StringBuilder(UTF8_BOM);
+        row(sb, "Otrzymano (Europe/Warsaw)", "Czas zdarzenia", "Źródło", "Poziom",
+            "Użytkownik", "ID użytkownika", "Zdarzenie", "Kod zdarzenia",
+            "Aukcja", "Wiadomość", "ID żądania");
+        for (JsonNode n : logs) {
+            String auction = n.hasNonNull("auctionNumber")
+                ? "#" + n.path("auctionNumber").asLong() + " " + n.path("auctionTitle").asText("")
+                : n.path("auctionId").asText("");
+            String rawType = n.path("eventType").asText("");
+            row(sb,
+                formatDate.apply(n.path("receivedAt").asText("")),
+                formatDate.apply(n.path("clientOccurredAt").asText("")),
+                n.path("origin").asText(""),
+                n.path("level").asText(""),
+                userLabel.apply(n),
+                n.path("reportedByUserId").asText(""),
+                eventLabel.apply(rawType),
+                rawType,
+                auction.strip(),
+                n.path("message").asText(""),
+                n.path("commandRequestId").asText(""));
+        }
+        return sb.toString();
+    }
+
+    public static String logsText(List<JsonNode> logs,
+                                  String exportedAt,
+                                  String filterSummary,
+                                  Function<String, String> formatDate,
+                                  Function<String, String> eventLabel,
+                                  Function<JsonNode, String> userLabel) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("================================================================================\r\n");
+        sb.append("BidRoom — Eksport logów diagnostycznych (klient i serwer)\r\n");
+        sb.append("Wygenerowano: ").append(exportedAt).append(" (Europe/Warsaw)\r\n");
+        sb.append("Filtry: ").append(filterSummary).append("\r\n");
+        sb.append("Liczba wpisów: ").append(logs.size()).append("\r\n");
+        sb.append("================================================================================\r\n\r\n");
+        for (JsonNode n : logs) {
+            String rec = formatDate.apply(n.path("receivedAt").asText(""));
+            String orig = n.path("origin").asText("");
+            String lvl = n.path("level").asText("");
+            String rawType = n.path("eventType").asText("");
+            String label = eventLabel.apply(rawType);
+            String usr = userLabel.apply(n);
+            String msg = n.path("message").asText("");
+            sb.append("[").append(rec).append("] ")
+                .append(String.format("%-6s", orig)).append(" | ")
+                .append(String.format("%-5s", lvl)).append(" | ")
+                .append(usr).append(" | ")
+                .append(label).append(" (").append(rawType).append(")\r\n");
+            sb.append("    ").append(msg).append("\r\n");
+            if (n.hasNonNull("auctionNumber") || n.hasNonNull("auctionId")) {
+                String auc = n.hasNonNull("auctionNumber")
+                    ? "#" + n.path("auctionNumber").asLong() + " " + n.path("auctionTitle").asText("") + " (" + n.path("auctionId").asText("") + ")"
+                    : n.path("auctionId").asText("");
+                sb.append("    Aukcja: ").append(auc.strip()).append("\r\n");
+            }
+            if (n.hasNonNull("commandRequestId")) {
+                sb.append("    ID żądania: ").append(n.path("commandRequestId").asText("")).append("\r\n");
+            }
+            sb.append("\r\n");
         }
         return sb.toString();
     }

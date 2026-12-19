@@ -27,5 +27,27 @@ final class CsvExporterTest {
         String bidsCsv = CsvExporter.bidsCsv(a, List.of(bid), Instant::toString);
         assertTrue(bidsCsv.startsWith("\uFEFFAukcja;Lp;"));
         assertTrue(bidsCsv.contains(";1;Alicja Żółć;2;150;"));
+
+        var log = pl.edu.bidroom.common.Json.object();
+        log.put("receivedAt", now.toString());
+        log.put("clientOccurredAt", now.toString());
+        log.put("origin", "SERVER");
+        log.put("level", "INFO");
+        log.put("eventType", "LOGIN");
+        log.put("reportedByUserId", "7");
+        log.put("userLogin", "marcin");
+        log.put("userDisplayName", "Marcin");
+        log.put("auctionNumber", 42);
+        log.put("auctionTitle", "Klawiatura; 75%");
+        log.put("message", "Zalogowano: Marcin (@marcin) z 10.38.48.55");
+        String logsCsv = CsvExporter.logsCsv(List.of(log), s -> s, t -> "Logowanie", n -> "Marcin (@marcin)");
+        assertTrue(logsCsv.startsWith("\uFEFFOtrzymano (Europe/Warsaw);"));
+        assertTrue(logsCsv.contains("Marcin (@marcin);7;Logowanie;LOGIN;\"#42 Klawiatura; 75%\""));
+
+        String logsTxt = CsvExporter.logsText(List.of(log), "19.12.2026 12:15:00", "poziom=INFO",
+            s -> s, t -> "Logowanie", n -> "Marcin (@marcin)");
+        assertTrue(logsTxt.contains("BidRoom — Eksport logów diagnostycznych"));
+        assertTrue(logsTxt.contains("Marcin (@marcin)"));
+        assertTrue(logsTxt.contains("Zalogowano: Marcin (@marcin) z 10.38.48.55"));
     }
 }

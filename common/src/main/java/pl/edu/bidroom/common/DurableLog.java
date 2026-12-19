@@ -32,10 +32,14 @@ public final class DurableLog {
     }
     public UUID installationId() { return installation; }
     public void append(String level,String type,String message,UUID auction,UUID command) {
+        appendEntry(level,type,message,auction,command);
+    }
+    public UUID appendEntry(String level,String type,String message,UUID auction,UUID command) {
         lock.lock();try {
             if(entries.size()>=MAX_ENTRIES) { entries.remove(entries.keySet().iterator().next());dropped++; }
             Entry entry=new Entry(UUID.randomUUID(),installation,Instant.now(),level,type,auction,command,message);
             entries.put(entry.eventId(),entry);persist();
+            return entry.eventId();
         } finally { lock.unlock(); }
     }
     public List<Entry> batch() {

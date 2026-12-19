@@ -62,6 +62,7 @@ public final class MainController {
     private String view="login",catalogQueryView="active";private int generation,catalogOffset;private boolean loading,bidAwaiting;
     private boolean catalogRefreshQueued;
     private ServerMonitor monitor;
+    private AdminLogsView adminLogsView;
     private Label reportStatus;private boolean reportReady,reportLoading;private long lastReport;
     private TextField search,amount;private ComboBox<String> category,sortBox;private TilePane cards;private HBox pagination;
     private FlowPane statsBar;
@@ -162,6 +163,7 @@ public final class MainController {
         if(messageAutoHide!=null)messageAutoHide.stop();
         if(searchDebounce!=null)searchDebounce.stop();
         if(delayedNotice!=null)delayedNotice.stop();
+        if(adminLogsView!=null)adminLogsView.dispose();
         if(winCelebration!=null)winCelebration.stop();
         if(photos!=null)photos.close();
         if(wins!=null)wins.close();
@@ -209,6 +211,7 @@ public final class MainController {
                     if (isCatalog()) refreshCatalog();
                     else if (view.equals("arena") && arenaView != null) loadArena();
                     else if (view.equals("chat") && chatRoomView != null) chatRoomView.refreshAll();
+                    else if (view.equals("admin-logs") && adminLogsView != null) adminLogsView.refreshNow();
                     else if (view.equals("detail") && selected != null) openAuction(selected.auctionId());
                     if (isRightChatDockVisible() && rightChatDock != null) rightChatDock.reload();
                     event.consume();
@@ -488,6 +491,7 @@ public final class MainController {
             }
         }
         if(view.equals("admin-stats")) monitor.refresh();
+        if(view.equals("admin-logs")&&adminLogsView!=null) adminLogsView.tick();
         if(view.equals("chat")&&chatRoomView!=null) chatRoomView.syncOnline();
         if(isRightChatDockVisible()&&rightChatDock!=null) rightChatDock.syncOnline();
         if(view.equals("detail")&&auctionChat!=null) auctionChat.syncOnline();
@@ -508,6 +512,7 @@ public final class MainController {
         if(online&&!wasOnline) {
             if(selected!=null) offers.refresh();
             if(view.equals("chat")&&chatRoomView!=null) chatRoomView.refreshAll();
+            if(view.equals("admin-logs")&&adminLogsView!=null) adminLogsView.refreshNow();
             if(isRightChatDockVisible()&&rightChatDock!=null) rightChatDock.reload();
             if(view.equals("detail")&&auctionChat!=null) auctionChat.reload();
         }
@@ -1897,38 +1902,9 @@ public final class MainController {
 
     private void logs() {
         generation++;view="admin-logs";
-        ComboBox<String> origin=new ComboBox<>(),level=new ComboBox<>();
-        origin.getItems().addAll("Wszystkie źródła","CLIENT","SERVER");origin.getSelectionModel().selectFirst();
-        level.getItems().addAll("Wszystkie poziomy","INFO","WARN","ERROR");level.getSelectionModel().selectFirst();
-        TextField user=field("np. 12"),auction=field("Identyfikator UUID"),from=field("np. 2026-11-10T12:00:00Z"),to=field("Opcjonalnie");
-        user.setPrefColumnCount(7);auction.setPrefColumnCount(14);from.setPrefColumnCount(18);to.setPrefColumnCount(12);
-        var table=DataTables.<JsonNode>table("logTable","Brak zdarzeń w podanym zakresie.",400);
-        var received=DataTables.column(table,"Otrzymano",174,n->logInstant(n,"receivedAt"));
-        var clientTime=DataTables.column(table,"Czas zdarzenia",174,n->logInstant(n,"clientOccurredAt"));
-        DataTables.format(received,MainController::logDate);
-        DataTables.format(clientTime,MainController::logDate);
-        DataTables.column(table,"Źródło",78,n->n.path("origin").asText());
-        DataTables.column(table,"Poziom",73,n->n.path("level").asText());
-        DataTables.column(table,"Zdarzenie",174,n->n.path("eventType").asText());
-        DataTables.column(table,"Wiadomość",290,n->n.path("message").asText());
-        var page=new AdminTable<>(gateway,"ADMIN_GET_LOGS",table,Function.identity(),
-            Map.of(received,"RECEIVED_AT",clientTime,"CLIENT_OCCURRED_AT"),received,true);
-        Button filter=button("Filtruj",()->{
-            var args=new HashMap<String,Object>();
-            if(origin.getSelectionModel().getSelectedIndex()>0)args.put("origin",origin.getValue());
-            if(level.getSelectionModel().getSelectedIndex()>0)args.put("level",level.getValue());
-            for(var entry:Map.of("userId",user,"auctionId",auction,"from",from,"to",to).entrySet()) {
-                if(!entry.getValue().getText().isBlank())args.put(entry.getKey(),entry.getValue().getText().strip());
-            }
-            page.search(args);
-        });
-        filter.getStyleClass().add("secondary");
-        for(TextField input:List.of(user,auction,from,to)) input.setOnAction(event->filter.fire());
-        FlowPane filters=new FlowPane(10,10,labelled("Źródło",origin),labelled("Poziom",level),
-            labelled("ID użytkownika",user),labelled("ID aukcji",auction),labelled("Od (UTC)",from),labelled("Do (UTC)",to),filter);
-        filters.setRowValignment(VPos.BOTTOM);
-        adminBody(label("Czasy w tabeli są w strefie Europe/Warsaw. W filtrach podaj daty w UTC.","subtitle"),filters,page);
-        page.search(Map.of());
+        if (adminLogsView != null) adminLogsView.dispose();
+        adminLogsView = new AdminLogsView(gateway, stage, this::message);
+        adminBody(adminLogsView);
     }
     private <T> void run(Button button,Callable<T> work,Consumer<T> success) { run(button,work,success,()->{}); }
     private <T> void run(Button button,Callable<T> work,Consumer<T> success,Runnable failure) {
