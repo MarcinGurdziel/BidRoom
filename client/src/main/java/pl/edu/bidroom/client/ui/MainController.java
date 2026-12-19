@@ -129,6 +129,9 @@ public final class MainController {
         logoutButton.managedProperty().bind(logoutButton.visibleProperty());
         adminNav.managedProperty().bind(adminNav.visibleProperty());
         userName.managedProperty().bind(userName.visibleProperty());
+        for (Button nav : List.of(activeNav,arenaNav,scheduledNav,biddingNav,wonNav,mineNav,historyNav,chatNav,adminNav)) {
+            if (nav != null) nav.setFocusTraversable(false);
+        }
         if (chatDockToggle != null) chatDockToggle.managedProperty().bind(chatDockToggle.visibleProperty());
         if (rightChatHost != null) {
             rightChatDock = new RightChatDock(gateway, this::message, this::openDirectChatFromDock, this::closeChatDock);

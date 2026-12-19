@@ -94,6 +94,28 @@ public final class GuiSmoke {
                 .filter(n -> n.path("title").asText().startsWith("Torba")).findFirst().orElseThrow().path("auctionId").asText());
             waitUntil(()->nodeExists("#photo-"+toteId),10);
             screenshot("02b-zaplanowane.png");
+            fx(()->{
+                Button openBtn=(Button)scene.lookup("#auction-"+toteId).lookup(".button");
+                openBtn.requestFocus();
+                openBtn.fire();
+                return null;
+            });
+            waitUntil(()->nodeExists(".back-button"),10);
+            TimeUnit.MILLISECONDS.sleep(150);
+            fx(()->{
+                Node activeNav=scene.lookup("#activeNav");
+                Node scheduledNav=scene.lookup("#scheduledNav");
+                long currentCount=scene.getRoot().lookupAll(".nav").stream()
+                    .filter(n->n.getPseudoClassStates().stream().anyMatch(pc->"current".equals(pc.getPseudoClassName()))).count();
+                if(currentCount!=1)throw new AssertionError("Powinna być zaznaczona dokładnie 1 zakładka, a jest: "+currentCount);
+                if(activeNav.isFocused())throw new AssertionError("Zakładka Aukcje przejęła niepożądany fokus po otwarciu aukcji z Zaplanowanych");
+                if(scheduledNav.getPseudoClassStates().stream().noneMatch(pc->"current".equals(pc.getPseudoClassName())))
+                    throw new AssertionError("Zakładka Zaplanowane powinna pozostać zaznaczona");
+                Button back=(Button)scene.getRoot().lookupAll(".back-button").stream().findFirst().orElseThrow();
+                back.fire();
+                return null;
+            });
+            waitUntil(()->nodeExists("#photo-"+toteId),10);
             double scrollYBefore=fx(()->scene.lookup("#scroll").localToScene(0,0).getY());
             double scrollWBefore=fx(()->((ScrollPane)scene.lookup("#scroll")).getViewportBounds().getWidth());
             fx(()->{((Button)scene.lookup("#arenaNav")).fire();return null;});

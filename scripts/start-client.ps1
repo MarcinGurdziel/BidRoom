@@ -5,6 +5,30 @@ $clientJar=Join-Path $ProjectRoot 'client/target/client-1.4.0.jar'
 if (!(Test-Path -LiteralPath $clientJar)) { throw 'Brak zbudowanego klienta. Uruchom najpierw 0-Przygotuj-projekt.cmd (lub scripts/build-project.ps1).' }
 $data=Join-Path $BidRoomHome "clients/$Session"
 New-Item -ItemType Directory -Force -Path $data | Out-Null
+
+# Replace any previous client window using the same session so a fresh build always opens cleanly.
+$pidFile = Join-Path $data 'client.pid'
+if (Test-Path -LiteralPath $pidFile) {
+    $rawId = (Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if ($rawId -match '^\d+$') {
+        $oldId = [int]$rawId
+        $oldProc = Get-Process -Id $oldId -ErrorAction SilentlyContinue
+        if ($oldProc -and ($oldProc.ProcessName -eq 'javaw' -or $oldProc.ProcessName -eq 'java')) {
+            $info = Get-CimInstance Win32_Process -Filter "ProcessId=$oldId" -ErrorAction SilentlyContinue
+            if ($info -and $info.CommandLine -and $info.CommandLine.Contains($data)) {
+                [void]$oldProc.CloseMainWindow()
+                Wait-Process -Id $oldId -Timeout 4 -ErrorAction SilentlyContinue
+                if (Get-Process -Id $oldId -ErrorAction SilentlyContinue) {
+                    Stop-Process -Id $oldId -Force -ErrorAction SilentlyContinue
+                    Wait-Process -Id $oldId -Timeout 3 -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+}
+Get-ChildItem -LiteralPath $data -Directory -Filter 'run-*' -ErrorAction SilentlyContinue |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
 $run=Join-Path $data ('run-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $run,(Join-Path $run 'lib') | Out-Null
 Copy-Item -LiteralPath $clientJar -Destination $run
@@ -15,5 +39,4 @@ $arguments='-Xms32m -Xmx192m -Dfile.encoding=UTF-8 "-Dbidroom.dataDir='+$data+'"
 # This is the interactive application window. Only background servers/helpers run hidden.
 $process=Start-Process -FilePath "$env:JAVA_HOME/bin/javaw.exe" -ArgumentList $arguments -PassThru -WindowStyle Normal -RedirectStandardOutput (Join-Path $data 'console.log') -RedirectStandardError (Join-Path $data 'console-error.log')
 Write-Output "Uruchomiono klienta: $Session (${ServerHost}:${Port}), PID $($process.Id)."
-$process.Id | Set-Content -LiteralPath (Join-Path $data 'client.pid')
-
+$process.Id | Set-Content -LiteralPath $pidFile

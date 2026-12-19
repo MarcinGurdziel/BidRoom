@@ -79,14 +79,6 @@
     -fx-border-color: -room-border -room-border -room-border -item-accent;
     -fx-text-fill: -item-accent;
 }
-.sidebar .nav:focused {
-    -fx-effect: none;
-    -fx-border-color: transparent transparent transparent -item-accent;
-}
-.sidebar .nav:current:focused {
-    -fx-effect: none;
-    -fx-border-color: -room-border -room-border -room-border -item-accent;
-}
 .sidebar-footer { -fx-padding: 14 4 0; -fx-border-width: 1 0 0; -fx-border-color: -room-border; }
 .sidebar-institution { -fx-font-size: 11px; -fx-font-weight: bold; }
 .sidebar-note { -fx-text-fill: -room-muted; -fx-font-size: 11px; }
@@ -107,6 +99,14 @@
 }
 .button:hover, .toggle-button:hover { -fx-background-color: #D2BBFB; }
 .button:focused, .toggle-button:focused { -fx-border-color: -room-focus; -fx-effect: dropshadow(gaussian,#9AC4FB65,6,0.28,0,0); }
+.sidebar .button.nav:focused {
+    -fx-effect: null;
+    -fx-border-color: transparent transparent transparent derive(-item-accent,-50%);
+}
+.sidebar .button.nav:current:focused {
+    -fx-effect: null;
+    -fx-border-color: -room-border -room-border -room-border -item-accent;
+}
 .button:disabled, .toggle-button:disabled { -fx-opacity: 0.53; }
 .button.secondary, .toggle-button.secondary, .button.admin-tab {
     -fx-background-color: -room-raised;
@@ -427,12 +427,12 @@
     -fx-border-color: -room-border -room-border -room-border -item-accent;
     -fx-text-fill: -item-accent;
 }
-.light-theme .sidebar .nav:focused {
-    -fx-effect: none;
-    -fx-border-color: transparent transparent transparent -item-accent;
+.light-theme .sidebar .button.nav:focused {
+    -fx-effect: null;
+    -fx-border-color: transparent transparent transparent derive(-item-accent,-25%);
 }
-.light-theme .sidebar .nav:current:focused {
-    -fx-effect: none;
+.light-theme .sidebar .button.nav:current:focused {
+    -fx-effect: null;
     -fx-border-color: -room-border -room-border -room-border -item-accent;
 }
 .light-theme .button.secondary, .light-theme .toggle-button.secondary, .light-theme .button.admin-tab, .light-theme .toggle-button.sidebar-util {
