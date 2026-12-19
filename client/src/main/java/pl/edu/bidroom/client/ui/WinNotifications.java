@@ -24,21 +24,21 @@ final class WinNotifications {
     private final StackPane host;
     private final ClientGateway gateway;
     private final Consumer<UUID> openAuction;
-    private final Runnable onWinShown;
+    private final Consumer<UUID> onWinShown;
     private Long account;
     private VBox popup;
     private boolean loading;
     private long nextCheck;
 
     WinNotifications(StackPane host,ClientGateway gateway,Consumer<UUID> openAuction) {
-        this(host, gateway, openAuction, () -> {});
+        this(host, gateway, openAuction, id -> {});
     }
 
-    WinNotifications(StackPane host,ClientGateway gateway,Consumer<UUID> openAuction,Runnable onWinShown) {
+    WinNotifications(StackPane host,ClientGateway gateway,Consumer<UUID> openAuction,Consumer<UUID> onWinShown) {
         this.host = host;
         this.gateway = gateway;
         this.openAuction = openAuction;
-        this.onWinShown = onWinShown;
+        this.onWinShown = onWinShown == null ? id -> {} : onWinShown;
     }
 
     void tick(User user) {
@@ -62,7 +62,7 @@ final class WinNotifications {
     }
 
     private void show(WinNotice notice,Long expected) {
-        onWinShown.run();
+        onWinShown.accept(notice.auctionId());
         Label title = new Label("Wygrana aukcja!");
         title.getStyleClass().add("win-title");
         Label result = new Label(notice.title()+"\nAukcja #"+notice.auctionNumber()+" · "+MainController.points(notice.amount()));

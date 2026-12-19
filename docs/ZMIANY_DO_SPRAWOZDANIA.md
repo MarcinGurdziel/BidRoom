@@ -29,7 +29,8 @@ Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu 
   - zwiększono płynność przewijania kółkiem myszy w głównym `ScrollPane` na Windows (z pominięciem zagnieżdżonych tabel i pól tekstowych),
   - cała karta aukcji w katalogu jest klikalna (nie trzeba trafiać wyłącznie w przycisk *„Otwórz aukcję →”*),
   - dodano przycisk **`← Powrót`** w widoku szczegółów aukcji (powrót do poprzedniej zakładki, w tym do Areny) oraz skróty klawiszowe: `Esc` (powrót ze szczegółów), `Ctrl+F` (fokus wyszukiwarki), `F5` (odświeżenie widoku),
-  - dodano wyszukiwanie na żywo z opóźnieniem 280 ms (debounce), lokalny cache zakładek katalogu oraz łagodne pojawianie się (`FadeTransition`) powiadomień o przebiciu i wygranej.
+  - dodano wyszukiwanie na żywo z opóźnieniem 280 ms (debounce), lokalny cache zakładek katalogu oraz łagodne pojawianie się (`FadeTransition`) powiadomień o przebiciu i wygranej,
+  - dodano krótką, klikalną „na wylot” (`mouseTransparent`) animację celebracji wygranej aukcji (`WinCelebrationOverlay.java` na `Canvas` + `AnimationTimer`): dwa boczne działka kolorowego konfetti i wstążek z efektem 3D obrotu oraz górny rozbłysk złotych gwiazdek, uruchamiane jednorazowo dla każdej wygranej aukcji i znikające płynnie po ok. 3 sekundach.
 
 ---
 
@@ -81,7 +82,8 @@ Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu 
 | `client/src/main/java/pl/edu/bidroom/client/ui/PhotoViews.java` | Cache zdekodowanych grafik `Image`, responsywne skalowanie, `detectStudioTrim` dla białych marginesów studyjnych |
 | `client/src/main/java/pl/edu/bidroom/client/ui/MainController.java` | Zakładka Czat z licznikiem nieprzeczytanych, czat na żywo w szczegółach aukcji, synchronizacja ciemnego paska DWM, cache zakładek, przycisk `← Powrót`, skróty klawiszowe, live-search i płynny scroll |
 | `client/src/main/java/pl/edu/bidroom/client/ui/OutbidToast.java` | Płynne pojawianie się powiadomień (fade-in) |
-| `client/src/main/java/pl/edu/bidroom/client/ui/WinNotifications.java` | Płynne pojawianie się powiadomień o wygranej (fade-in) |
+| `client/src/main/java/pl/edu/bidroom/client/ui/WinCelebrationOverlay.java` | Przezroczysta nakładka `Canvas` z krótką (~3 s) animacją konfetti, wstążek i złotych gwiazdek po wygraniu aukcji |
+| `client/src/main/java/pl/edu/bidroom/client/ui/WinNotifications.java` | Płynne pojawianie się powiadomień o wygranej (fade-in) oraz wyzwalanie celebracji konfetti |
 | `server/src/test/java/pl/edu/bidroom/server/ServerIT.java` | Test integracyjny czatu ogólnego, czatu aukcji, broadcastu na żywo, UTF-8/emotek oraz blokady dostępu do szkiców |
 | `client/src/test/java/pl/edu/bidroom/client/GuiSmoke.java` | Testy GUI zrzutów `02c-arena.png` (asercja zerowego skoku układu), `02d-czat.png` (wysyłanie wiadomości z emotką) oraz obecności czatu w szczegółach aukcji |
 | `common/.../LanDiscoveryTest.java`, `server/.../ServerConfigTest.java` | Testy jednostkowe wykrywania UDP LAN oraz egzekwowania TLS dla profilu produkcyjnego i adresów publicznych |

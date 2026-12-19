@@ -53,6 +53,8 @@ public final class MainController {
     private String preferredSort = "ENDING_SOON";
     private String previousView = "active";
     private WinNotifications wins;
+    private WinCelebrationOverlay winCelebration;
+    private final Set<UUID> celebratedWins = new HashSet<>();
     private OutbidToast outbidToast;
     private final SoundEffects sounds = new SoundEffects();
     private static final PseudoClass SELECTED_NAV = PseudoClass.getPseudoClass("current");
@@ -89,7 +91,8 @@ public final class MainController {
     private static final DateTimeFormatter LOG_DATE=DateTimeFormatter.ofPattern("dd.MM HH:mm:ss.SSS").withZone(ZONE);
     public void initializeGateway(ClientGateway gateway,Stage stage) {
         this.gateway=gateway;this.photos=new PhotoViews(gateway);this.stage=stage;
-        wins = new WinNotifications(root,gateway,this::openAuction,sounds::playWin);
+        winCelebration = new WinCelebrationOverlay(root);
+        wins = new WinNotifications(root,gateway,this::openAuction,this::celebrateWin);
         outbidToast = new OutbidToast(root,this::openAuction);
         ClientPreferences prefs = gateway.preferences();
         preferredSort = prefs.catalogSort();
@@ -156,6 +159,7 @@ public final class MainController {
         if(messageAutoHide!=null)messageAutoHide.stop();
         if(searchDebounce!=null)searchDebounce.stop();
         if(delayedNotice!=null)delayedNotice.stop();
+        if(winCelebration!=null)winCelebration.stop();
         if(photos!=null)photos.close();
         if(wins!=null)wins.close();
         if(outbidToast!=null)outbidToast.close();
@@ -411,10 +415,16 @@ public final class MainController {
         updateChatNavBadge();
     }
 
+    private void celebrateWin(UUID auctionId) {
+        if (auctionId == null || !celebratedWins.add(auctionId)) return;
+        sounds.playWin();
+        if (winCelebration != null) winCelebration.burst();
+    }
+
     private void tick() {
         User user=gateway.user();
-        if(user==null&&visibleUser!=null) { visibleUser=null;catalogCache.clear();knownAuctions.clear();arenaIds.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;chatDockUserPref=null;resetChatUnread();outbidToast.close();showLogin(false); }
-        else if(user!=null&&!user.id().equals(visibleUser)) { visibleUser=user.id();catalogCache.clear();knownAuctions.clear();arenaIds.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;resetChatUnread();showCatalog("active"); }
+        if(user==null&&visibleUser!=null) { visibleUser=null;catalogCache.clear();knownAuctions.clear();arenaIds.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;chatDockUserPref=null;celebratedWins.clear();if(winCelebration!=null)winCelebration.stop();resetChatUnread();outbidToast.close();showLogin(false); }
+        else if(user!=null&&!user.id().equals(visibleUser)) { visibleUser=user.id();catalogCache.clear();knownAuctions.clear();arenaIds.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;celebratedWins.clear();if(winCelebration!=null)winCelebration.stop();resetChatUnread();showCatalog("active"); }
         syncHeader(user);
         wins.tick(user);
         if(user!=null) {
@@ -455,7 +465,15 @@ public final class MainController {
         if(view.equals("detail")&&auctionChat!=null) auctionChat.syncOnline();
         if(view.equals("arena")&&arenaView!=null) {
             var arenaUpdates=gateway.pollArenaSnapshots();
-            if(!arenaUpdates.isEmpty()) arenaView.applySnapshots(arenaUpdates);
+            if(!arenaUpdates.isEmpty()) {
+                for(Auction updated:arenaUpdates.values()) {
+                    Auction prev=knownAuctions.put(updated.auctionId(),updated);
+                    if(prev!=null&&prev.status()==Status.ACTIVE&&updated.status()==Status.FINISHED&&user!=null&&user.id().equals(updated.winnerId())) {
+                        celebrateWin(updated.auctionId());
+                    }
+                }
+                arenaView.applySnapshots(arenaUpdates);
+            }
             arenaView.tick();
         }
         boolean online=gateway.online();
@@ -551,7 +569,7 @@ public final class MainController {
     }
     @FXML private void activeCatalog(){showCatalog("active");}@FXML private void arenaView(){showArena();}@FXML private void scheduledCatalog(){showCatalog("scheduled");}@FXML private void biddingCatalog(){showCatalog("bidding");}@FXML private void wonCatalog(){showCatalog("won");}@FXML private void myCatalog(){showCatalog("mine");}@FXML private void historyCatalog(){showCatalog("history");}@FXML private void chatRoom(){showChat();}
     @FXML private void retry(){gateway.retry();message("Ponawianie połączenia…",false);}
-    @FXML private void logout(){run(logoutButton,()->{gateway.logout();return true;},x->{visibleUser=null;arenaIds.clear();catalogCache.clear();knownAuctions.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;resetChatUnread();stopArena();outbidToast.close();showLogin(false);});}
+    @FXML private void logout(){run(logoutButton,()->{gateway.logout();return true;},x->{visibleUser=null;arenaIds.clear();catalogCache.clear();knownAuctions.clear();lastRenderedCatalog=List.of();chatRoomView=null;auctionChat=null;chatDockUserPref=null;celebratedWins.clear();if(winCelebration!=null)winCelebration.stop();resetChatUnread();stopArena();outbidToast.close();showLogin(false);});}
 
     private void showChat() {
         if (gateway.user() == null) return;
@@ -1448,7 +1466,12 @@ public final class MainController {
     }
     private void updateAuction(Auction a) {
         if(selected!=null&&a.version()<selected.version())return;Auction old=selected;selected=a;
-        if(old!=null&&old.status()!=a.status()) { renderDetail(a);return; }
+        if(old!=null&&old.status()!=a.status()) {
+            if(old.status()==Status.ACTIVE&&a.status()==Status.FINISHED&&gateway.user()!=null&&gateway.user().id().equals(a.winnerId())) {
+                celebrateWin(a.auctionId());
+            }
+            renderDetail(a);return;
+        }
         price.setText(points(a.currentPrice()==null?a.startingPrice():a.currentPrice()));status.setText(categoryName(a.category())+" • "+statusName(a.status()));
         minimum.setText(a.status()==Status.ACTIVE?"Minimalna oferta: "+points(minimum(a)):"Cena początkowa: "+points(a.startingPrice())+" • przebicie: "+points(a.minIncrement()));
         if(a.status()==Status.CANCELLED)leader.setText("Anulowano: "+a.cancelReason()+". Brak zwycięzcy.");
