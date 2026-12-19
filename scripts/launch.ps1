@@ -7,6 +7,7 @@ function Get-LanIpv4Addresses {
     foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
         if ($nic.OperationalStatus -ne [Net.NetworkInformation.OperationalStatus]::Up) { continue }
         if ($nic.NetworkInterfaceType -eq [Net.NetworkInformation.NetworkInterfaceType]::Loopback) { continue }
+        if ($nic.Name -match 'vEthernet|WSL|Hyper-V|Virtual|Loopback|Bluetooth') { continue }
         foreach ($ua in $nic.GetIPProperties().UnicastAddresses) {
             if ($ua.Address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork) {
                 $ip = $ua.Address.IPAddressToString
@@ -83,13 +84,22 @@ if($running) {
         $running=$false
     }
 }
+if ($running -and $env:BIDROOM_BIND_HOST -eq '0.0.0.0') {
+    $listeningLan = Get-NetTCPConnection -LocalPort 5001 -State Listen -ErrorAction SilentlyContinue |
+        Where-Object { $_.LocalAddress -eq '0.0.0.0' -or $_.LocalAddress -eq '::' }
+    if (!$listeningLan) {
+        Write-Output 'Wykryto serwer nasluchujacy tylko na 127.0.0.1 — restartuje z obsluga sieci lokalnej (LAN)...'
+        & "$PSScriptRoot/stop-server.ps1"
+        $running = $false
+    }
+}
 if(!$running){& "$PSScriptRoot/start-server.ps1"}
 & "$PSScriptRoot/assert-server.ps1" -ExpectedVersion '1.4.0'
 $lanIps = Get-LanIpv4Addresses
 Write-Output 'SERWER GOTOWY (1.4.0). PostgreSQL i serwer BidRoom dzialaja.'
 Write-Output 'Lokalnie: 127.0.0.1:5001'
 if ($lanIps.Count -gt 0) {
-    Write-Output ('Siec lokalna (Wi-Fi/LAN/hotspot): ' + (($lanIps | ForEach-Object { "$_:5001" }) -join ', ') + ' (automatyczne wykrywanie wlaczone)')
+    Write-Output ('Siec lokalna (Wi-Fi/LAN/hotspot): ' + (($lanIps | ForEach-Object { "${_}:5001" }) -join ', ') + ' (automatyczne wykrywanie wlaczone)')
 }
 Write-Output 'Mozesz teraz uruchomic 2-Start-klienta.cmd na tym lub na innym komputerze w tej samej sieci.'
 if($Action -eq 'Server'){return}
