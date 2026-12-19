@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ServerApp implements AutoCloseable {
     private final ServerConfig config;private final Clock clock;
     private Database db;private Connection guard;private AuctionService auctions;private AuthService auth;private LogService logs;private ReportService reports;private PhotoService photos;private final TaskRegistry tasks=new TaskRegistry();private final long started=System.nanoTime();
-    private ServerSocket listener;private final ExecutorService executor=Executors.newVirtualThreadPerTaskExecutor();
+    private ServerSocket listener;private DatagramSocket discoverySocket;private final ExecutorService executor=Executors.newVirtualThreadPerTaskExecutor();
     private final Set<ClientSessionHandler> clients=ConcurrentHashMap.newKeySet();
     private final Semaphore clientSlots;private final Semaphore bytes=new Semaphore(16*1024*1024);
     private final AtomicBoolean closed=new AtomicBoolean();private volatile boolean healthy=true;
@@ -47,6 +47,7 @@ public final class ServerApp implements AutoCloseable {
             }
             Dispatcher dispatcher=new Dispatcher(db,auth,auctions,commands,logs,reports,photos,clock,config,this::metrics,this::notifyWatchers);
             executor.submit(tasks.track("ACCEPTOR","TCP",()->accept(dispatcher)));executor.submit(tasks.track("MONITOR","stan serwera",this::monitor));
+            startLanDiscoveryIfEnabled();
             logs.record("SERVER_STARTED","Uruchomiono serwer i odtworzono aukcje.");
         } catch(Exception e) { close();throw e; }
     }
@@ -57,6 +58,35 @@ public final class ServerApp implements AutoCloseable {
         KeyManagerFactory manager=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());manager.init(store,password);Arrays.fill(password,'\0');
         SSLContext context=SSLContext.getInstance("TLS");context.init(manager.getKeyManagers(),null,null);
         SSLServerSocket socket=(SSLServerSocket)context.getServerSocketFactory().createServerSocket();socket.setEnabledProtocols(new String[]{"TLSv1.3","TLSv1.2"});return socket;
+    }
+    private void startLanDiscoveryIfEnabled() {
+        try {
+            if (!config.profile().equals("local") || config.tls() || InetAddress.getByName(config.host()).isLoopbackAddress()) return;
+            DatagramSocket socket = new DatagramSocket(null);
+            socket.setReuseAddress(true);
+            socket.bind(new InetSocketAddress(LanDiscovery.DISCOVERY_PORT));
+            discoverySocket = socket;
+            executor.submit(tasks.track("DISCOVERY", "LAN UDP", () -> serveDiscovery(socket)));
+        } catch (IOException e) {
+            if (logs != null) logs.record("LAN_DISCOVERY_UNAVAILABLE", "Pominięto wykrywanie LAN UDP: " + e.getMessage());
+        }
+    }
+    private Void serveDiscovery(DatagramSocket socket) {
+        byte[] buffer = new byte[256];
+        byte[] replyBytes = (LanDiscovery.RESPONSE_PREFIX + port()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        while (isHealthy() && !socket.isClosed()) {
+            try {
+                DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                socket.receive(packet);
+                String text = new String(packet.getData(), packet.getOffset(), packet.getLength(), java.nio.charset.StandardCharsets.UTF_8).strip();
+                if (LanDiscovery.REQUEST.equals(text) && LanDiscovery.isPrivateOrLocalClientTarget(packet.getAddress())) {
+                    socket.send(new DatagramPacket(replyBytes, replyBytes.length, packet.getAddress(), packet.getPort()));
+                }
+            } catch (IOException e) {
+                if (closed.get() || socket.isClosed()) break;
+            }
+        }
+        return null;
     }
     private Void accept(Dispatcher dispatcher) {
         while(isHealthy()) {
@@ -91,6 +121,7 @@ public final class ServerApp implements AutoCloseable {
     private void unavailable(Exception failure) {
         healthy=false;
         if(logs!=null)logs.record("STORAGE_UNAVAILABLE","Wstrzymano pracę; wymagane ponowne uzgodnienie stanu bazy.");
+        try { if(discoverySocket!=null)discoverySocket.close(); }catch(Exception ignored) { }
         try { if(listener!=null)listener.close(); }catch(IOException ignored) { }
         clients.forEach(ClientSessionHandler::close);
         if(auctions!=null)auctions.close();
@@ -146,6 +177,7 @@ public final class ServerApp implements AutoCloseable {
     public int clientCount() { return clients.size(); }
     @Override public void close() {
         if(!closed.compareAndSet(false,true))return;healthy=false;
+        try { if(discoverySocket!=null)discoverySocket.close(); }catch(Exception ignored) { }
         try { if(listener!=null)listener.close(); }catch(IOException ignored) { }
         clients.forEach(ClientSessionHandler::close);if(auctions!=null)auctions.close();executor.shutdownNow();
         try { executor.awaitTermination(5,TimeUnit.SECONDS); }catch(InterruptedException e) { Thread.currentThread().interrupt(); }

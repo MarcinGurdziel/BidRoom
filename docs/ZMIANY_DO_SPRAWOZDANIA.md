@@ -1,6 +1,6 @@
 # Zestawienie zmian UX/UI w stosunku do wersji bazowej BidRoom 1.4.0
 
-Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu wersji bazowej **BidRoom 1.4.0** (materiał pomocniczy do sprawozdania). Wszystkie zmiany dotyczyły wyłącznie warstwy interfejsu klienta **JavaFX** (moduł `client`) — bez ingerencji w protokół TCP/TLS, schemat bazy PostgreSQL (Flyway V001–V004), logikę wielowątkową ani reguły biznesowe serwera.
+Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu wersji bazowej **BidRoom 1.4.0** (materiał pomocniczy do sprawozdania). Zmiany objęły warstwę interfejsu klienta **JavaFX** (moduł `client`) oraz wygodne, automatyczne łączenie klientów w sieci lokalnej (Wi-Fi / LAN / hotspot) bez naruszania protokołu v2, schematu bazy PostgreSQL (Flyway V001–V004), logiki wielowątkowej ani obowiązkowego TLS dla profilu produkcyjnego i adresów publicznych.
 
 ---
 
@@ -33,10 +33,22 @@ Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu 
 
 ---
 
-## 4. Zakres zmodyfikowanych plików
+## 4. Automatyczne łączenie w sieci lokalnej (Wi-Fi / LAN / hotspot)
+
+- **Wsparcie sieci prywatnych w profilu `local` (`LanDiscovery.java`, `ServerConfig.java`, `RpcConnection.java`):** rozszerzono dopuszczalne adresy lokalne w profilu `local` o prywatne adresy LAN (RFC 1918: `192.168.x.x`, `10.x.x.x`, `172.16–31.x.x` oraz nasłuch `0.0.0.0`), zachowując obowiązkowy TLS dla profilu `production` oraz wszystkich adresów publicznych.
+- **Automatyczne wykrywanie serwera UDP (`LanDiscovery.java`, `ServerApp.java`, `scripts/launch.ps1`):** w trybie lokalnym serwer uruchamiany przez `1-Start-serwera.cmd` nasłuchuje na `0.0.0.0:5001` oraz odpowiada w wątku wirtualnym na rozgłoszenia UDP (`5002`) w sieci lokalnej. Na drugim komputerze w tej samej sieci uruchomienie `2-Start-klienta.cmd` automatycznie wykrywa serwer i łączy się bez kopiowania plików czy ręcznej konfiguracji (z opcjonalnym wpisaniem IP w konsoli, jeśli router blokuje broadcast UDP).
+
+---
+
+## 5. Zakres zmodyfikowanych plików
 
 | Plik | Najważniejsze zmiany |
 |---|---|
+| `common/src/main/java/pl/edu/bidroom/common/LanDiscovery.java` | Automatyczne wykrywanie serwera w sieci lokalnej (UDP `5002`) i klasyfikacja adresów prywatnych LAN |
+| `common/src/main/java/pl/edu/bidroom/common/RpcConnection.java` | Dopuszczony tryb lokalny w prywatnej sieci LAN przy zachowaniu obowiązkowego TLS dla adresów publicznych |
+| `server/src/main/java/pl/edu/bidroom/server/ServerConfig.java` | Walidacja profilu `local` na adresach prywatnych LAN i `0.0.0.0` (bez zmian dla `production` i publicznych IP) |
+| `server/src/main/java/pl/edu/bidroom/server/ServerApp.java` | Lekki responder UDP LAN (`ExecutorService`, wątek wirtualny) aktywny wyłącznie w trybie lokalnym LAN |
+| `scripts/launch.ps1`, `assert-server.ps1`, `start-client.ps1` | Domyślny nasłuch LAN na serwerze, wypisywanie lokalnych IP oraz automatyczne wykrywanie serwera przez klienta |
 | `client/src/main/resources/ui/main.fxml` | Pływający pasek `#messageBar` poza `topbar`, `vbarPolicy="ALWAYS"` na `#scroll` |
 | `client/src/main/resources/ui/app.css` | Style jasnego motywu PK (menu boczne, przełączniki, logowanie), `.status-toast`, `.mono-timer`, styl paska przewijania i kart Areny |
 | `client/src/main/java/pl/edu/bidroom/client/ui/ArenaView.java` | Siatka `GridPane`, poziome karty z dużym zdjęciem i lightboxem, aktualizacja w miejscu (`syncAuctions`), eliminacja zbędnych zmian CSS |
@@ -46,10 +58,11 @@ Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu 
 | `client/src/main/java/pl/edu/bidroom/client/ui/OutbidToast.java` | Płynne pojawianie się powiadomień (fade-in) |
 | `client/src/main/java/pl/edu/bidroom/client/ui/WinNotifications.java` | Płynne pojawianie się powiadomień o wygranej (fade-in) |
 | `client/src/test/java/pl/edu/bidroom/client/GuiSmoke.java` | Rozszerzenie testu GUI o zrzut `02c-arena.png` oraz asercję zerowego przesunięcia pionowego i poziomego przy wejściu do Areny |
+| `common/.../LanDiscoveryTest.java`, `server/.../ServerConfigTest.java` | Testy jednostkowe wykrywania UDP LAN oraz egzekwowania TLS dla profilu produkcyjnego i adresów publicznych |
 
 ---
 
-## 5. Weryfikacja
+## 6. Weryfikacja
 
 - **Budowanie i testy jednostkowe:** `scripts/build-project.ps1` (`./mvnw.cmd -B -ntp clean package`) — `BUILD SUCCESS` dla wszystkich 5 modułów (`bidroom`, `common`, `server`, `client`, `loadtest`), wszystkie testy jednostkowe zaliczone.
 - **Testy GUI i layoutu:** `scripts/test-gui.ps1 -LayoutScales` — wynik `GUI_SMOKE_PASSED` dla wszystkich trzech skal DPI (`100%`, `125%`, `150%`), w tym pozytywna weryfikacja braku przesunięcia układu przy wejściu do zakładki **Arena (2–4)** oraz przegląd wygenerowanych zrzutów ekranu.

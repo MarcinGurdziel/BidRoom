@@ -20,7 +20,7 @@ public final class RpcConnection implements AutoCloseable {
     private volatile long writingSince;
     public RpcConnection(String host, int port, boolean tls, Consumer<Wire> events) throws IOException {
         this.events = events;
-        if (!tls && !InetAddress.getByName(host).isLoopbackAddress()) throw new IOException("Połączenie publiczne wymaga TLS");
+        if (!tls && !LanDiscovery.isPrivateOrLocalClientTarget(InetAddress.getByName(host))) throw new IOException("Połączenie publiczne wymaga TLS");
         socket = tls ? SSLSocketFactory.getDefault().createSocket() : new Socket();
         try {
             socket.connect(new InetSocketAddress(host,port),5000); socket.setTcpNoDelay(true);
