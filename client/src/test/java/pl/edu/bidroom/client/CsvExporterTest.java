@@ -49,5 +49,26 @@ final class CsvExporterTest {
         assertTrue(logsTxt.contains("BidRoom — Eksport logów diagnostycznych"));
         assertTrue(logsTxt.contains("Marcin (@marcin)"));
         assertTrue(logsTxt.contains("Zalogowano: Marcin (@marcin) z 10.38.48.55"));
+
+        var chatLog = pl.edu.bidroom.common.Json.object();
+        chatLog.put("id", 99L);
+        chatLog.put("createdAt", now.toString());
+        chatLog.put("scope", "DIRECT");
+        chatLog.put("senderId", 7L);
+        chatLog.put("senderLogin", "marcin");
+        chatLog.put("senderName", "Marcin");
+        chatLog.put("senderEnabled", false);
+        chatLog.put("recipientName", "Piotr");
+        chatLog.put("recipientLogin", "piotr");
+        chatLog.put("body", "Wiadomość testowa; moderacja");
+        String chatCsv = CsvExporter.chatLogsCsv(List.of(chatLog), s -> s, n -> "Prywatny (PW)", n -> "→ Piotr (@piotr)");
+        assertTrue(chatCsv.startsWith("\uFEFFID;Czas (Europe/Warsaw);"));
+        assertTrue(chatCsv.contains("Zablokowane;→ Piotr (@piotr);\"Wiadomość testowa; moderacja\""));
+
+        String chatTxt = CsvExporter.chatLogsText(List.of(chatLog), "20.12.2026 11:05:00", "zakres=Prywatny",
+            s -> s, n -> "Prywatny (PW)", n -> "→ Piotr (@piotr)");
+        assertTrue(chatTxt.contains("BidRoom — Eksport logów czatu (moderacja)"));
+        assertTrue(chatTxt.contains("[ZABLOKOWANE]"));
+        assertTrue(chatTxt.contains("Wiadomość testowa; moderacja"));
     }
 }

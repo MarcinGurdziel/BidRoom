@@ -85,6 +85,9 @@ if ($Interactive -and $Action -eq 'Server') {
         Write-Output ('Siec lokalna (Wi-Fi/LAN/hotspot): ' + (($lanIps | ForEach-Object { "${_}:5001" }) -join ', '))
         Write-Output 'Automatyczne wykrywanie w sieci: WLACZONE'
     }
+    if ($env:BIDROOM_PROFILE -eq 'local' -and $env:BIDROOM_BOOTSTRAP_ADMIN_LOGIN) {
+        Write-Output "Konto admina: login '$env:BIDROOM_BOOTSTRAP_ADMIN_LOGIN' | haslo '$env:BIDROOM_BOOTSTRAP_ADMIN_PASSWORD'"
+    }
     Write-Output '===================================================================='
     Write-Output 'Mozesz teraz uruchomic 2-Start-klienta.cmd na tym lub innym komputerze.'
     Write-Output ''
@@ -133,6 +136,9 @@ Write-Output 'SERWER GOTOWY (1.4.0). PostgreSQL i serwer BidRoom dzialaja.'
 Write-Output 'Lokalnie: 127.0.0.1:5001'
 if ($lanIps.Count -gt 0) {
     Write-Output ('Siec lokalna (Wi-Fi/LAN/hotspot): ' + (($lanIps | ForEach-Object { "${_}:5001" }) -join ', ') + ' (automatyczne wykrywanie wlaczone)')
+}
+if ($env:BIDROOM_PROFILE -eq 'local' -and $env:BIDROOM_BOOTSTRAP_ADMIN_LOGIN) {
+    Write-Output "Konto admina: login '$env:BIDROOM_BOOTSTRAP_ADMIN_LOGIN' | haslo '$env:BIDROOM_BOOTSTRAP_ADMIN_PASSWORD'"
 }
 Write-Output 'Mozesz teraz uruchomic 2-Start-klienta.cmd na tym lub na innym komputerze w tej samej sieci.'
 if($Action -eq 'Server'){return}

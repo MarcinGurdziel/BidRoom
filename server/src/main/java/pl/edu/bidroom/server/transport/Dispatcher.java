@@ -204,6 +204,13 @@ public final class Dispatcher {
                     cutoff,order,descending(p,true),offset,size+1);
                 return page(id,rows,offset,size,Map.of("asOf",cutoff.toString()));
             }
+            case "ADMIN_GET_CHAT_LOGS" -> {
+                require(chat!=null,"UNSUPPORTED","Czat nie jest aktywny.");
+                int size=pageSize(p,25),offset=offset(p);
+                var rows=chat.adminLogs(optional(p,"scope","",16),optional(p,"user","",64),
+                    optional(p,"auction","",40),optional(p,"query","",120),offset,size+1);
+                return page(id,rows,offset,size);
+            }
             case "LOG_BATCH" -> {
                 JsonNode list=p.path("entries");require(list.isArray()&&list.size()<=50,"BAD_REQUEST","Nieprawidłowa paczka logów.");
                 List<DurableLog.Entry> entries=new ArrayList<>();for(JsonNode entry:list)entries.add(Json.read(entry,DurableLog.Entry.class));

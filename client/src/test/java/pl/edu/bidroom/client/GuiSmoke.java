@@ -219,19 +219,18 @@ public final class GuiSmoke {
             try(RpcConnection owner=connectOwner()) {many=publishTestAuction(owner,"Torba PK · historia wielu ofert",300);}
             for(int i=0;i<21;i++) gateway.bid(many,100+10L*i);
             try(RpcConnection admin=connectAs(System.getenv("BIDROOM_BOOTSTRAP_ADMIN_LOGIN"),System.getenv("BIDROOM_BOOTSTRAP_ADMIN_PASSWORD"))) {
-                admin.request("CANCEL_AUCTION",new Cancel(many,"Sprawdzono stronę historii ofert.")).checked();
+                admin.request("CANCEL_AUCTION",new Cancel(many,"Sprawdzono ciągłą historię ofert i wykres.")).checked();
             }
             click("#historyNav");
             waitUntil(()->nodeExists("#auction-"+many),10);
             fx(()->{((Button)scene.lookup("#auction-"+many).lookup(".button")).fire();return null;});
-            waitUntil(()->rows("#offerHistory")==20&&visible("#offersNext"),10);
-            if(visible("#offersPrevious")) throw new AssertionError("Historia pozwala cofnąć się przed pierwszą ofertę");
-            click("#offersNext");
-            waitUntil(()->rows("#offerHistory")==1&&!visible("#offersNext")&&visible("#offersPrevious"),5);
-            var last=fx(()->(Bid)((TableView<?>)scene.lookup("#offerHistory")).getItems().getFirst());
-            if(last.sequence()!=21) throw new AssertionError("Niewłaściwa oferta na drugiej stronie");
-            click("#offersPrevious");
-            waitUntil(()->rows("#offerHistory")==20&&visible("#offersNext"),5);
+            waitUntil(()->rows("#offerHistory")==21&&visible("#bidChartBox"),10);
+            if(visible("#offersPrevious")||visible("#offersNext")) throw new AssertionError("Historia ofert nie powinna dzielić ofert na osobne strony");
+            var firstBid=fx(()->(Bid)((TableView<?>)scene.lookup("#offerHistory")).getItems().getFirst());
+            var lastBid=fx(()->(Bid)((TableView<?>)scene.lookup("#offerHistory")).getItems().getLast());
+            if(firstBid.sequence()!=1||lastBid.sequence()!=21) throw new AssertionError("Ciągła lista ofert nie obejmuje pełnego zakresu 1–21");
+            TimeUnit.MILLISECONDS.sleep(200);
+            screenshot("05b-wiele-ofert.png");
         }
         private void adminScenario() throws Exception {
             click("#adminNav");
@@ -275,6 +274,15 @@ public final class GuiSmoke {
             click("#adminLogs");
             waitUntil(()->rows("#logTable")>0,10);
             screenshot("06-logi.png");
+
+            click("#adminChatLogs");
+            waitUntil(()->rows("#chatLogTable")>=2,10);
+            fx(()->{
+                ((TableView<?>)scene.lookup("#chatLogTable")).getSelectionModel().select(0);
+                return null;
+            });
+            TimeUnit.MILLISECONDS.sleep(200);
+            screenshot("06b-logi-czatu.png");
         }
         private static boolean descendingIds(TableView<?> table,String field) {
             var ids=table.getItems().stream().map(item->((com.fasterxml.jackson.databind.JsonNode)item).path(field).asLong()).toList();

@@ -132,6 +132,54 @@ public final class CsvExporter {
         return sb.toString();
     }
 
+    public static String chatLogsCsv(List<JsonNode> messages,
+                                     Function<String, String> formatDate,
+                                     Function<JsonNode, String> scopeLabel,
+                                     Function<JsonNode, String> targetLabel) {
+        StringBuilder sb = new StringBuilder(UTF8_BOM);
+        row(sb, "ID", "Czas (Europe/Warsaw)", "Zakres", "Nadawca", "Login nadawcy", "ID nadawcy",
+            "Status konta nadawcy", "Odbiorca / Aukcja", "Treść wiadomości");
+        for (JsonNode n : messages) {
+            row(sb,
+                String.valueOf(n.path("id").asLong()),
+                formatDate.apply(n.path("createdAt").asText("")),
+                scopeLabel.apply(n),
+                n.path("senderName").asText(""),
+                "@" + n.path("senderLogin").asText(""),
+                String.valueOf(n.path("senderId").asLong()),
+                n.path("senderEnabled").asBoolean(true) ? "Aktywne" : "Zablokowane",
+                targetLabel.apply(n),
+                n.path("body").asText(""));
+        }
+        return sb.toString();
+    }
+
+    public static String chatLogsText(List<JsonNode> messages,
+                                      String exportedAt,
+                                      String filterSummary,
+                                      Function<String, String> formatDate,
+                                      Function<JsonNode, String> scopeLabel,
+                                      Function<JsonNode, String> targetLabel) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("================================================================================\r\n");
+        sb.append("BidRoom — Eksport logów czatu (moderacja)\r\n");
+        sb.append("Wygenerowano: ").append(exportedAt).append(" (Europe/Warsaw)\r\n");
+        sb.append("Filtry: ").append(filterSummary).append("\r\n");
+        sb.append("Liczba wiadomości: ").append(messages.size()).append("\r\n");
+        sb.append("================================================================================\r\n\r\n");
+        for (JsonNode n : messages) {
+            String time = formatDate.apply(n.path("createdAt").asText(""));
+            String sender = n.path("senderName").asText("") + " (@" + n.path("senderLogin").asText("") + ", #" + n.path("senderId").asLong() + ")";
+            String status = n.path("senderEnabled").asBoolean(true) ? "AKTYWNE" : "ZABLOKOWANE";
+            sb.append("[#").append(n.path("id").asLong()).append(" | ").append(time).append("] ")
+                .append(scopeLabel.apply(n)).append(" | ")
+                .append(sender).append(" [").append(status).append("] -> ")
+                .append(targetLabel.apply(n)).append("\r\n");
+            sb.append("    ").append(n.path("body").asText("")).append("\r\n\r\n");
+        }
+        return sb.toString();
+    }
+
     public static void write(Path destination, String csv) throws IOException {
         Files.writeString(destination, csv, StandardCharsets.UTF_8);
     }

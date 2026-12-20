@@ -958,3 +958,6 @@
     -fx-border-color: -room-border;
     -fx-text-fill: #14243A;
 }
+.chat-log-body-cell {
+    -fx-font-family: "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol";
+}

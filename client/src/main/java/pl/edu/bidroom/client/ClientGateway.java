@@ -23,6 +23,7 @@ public final class ClientGateway implements AutoCloseable {
     private final AtomicReference<Wire> latestSnapshot=new AtomicReference<>();private final AtomicBoolean catalogDirty=new AtomicBoolean();
     private final AtomicBoolean winDirty = new AtomicBoolean();
     private final AtomicBoolean adminLogsDirty = new AtomicBoolean();
+    private final AtomicBoolean adminChatLogsDirty = new AtomicBoolean();
     private final AtomicInteger watchers = new AtomicInteger(0);
     private final Set<UUID> arenaSubscriptions = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<UUID, Auction> arenaSnapshots = new ConcurrentHashMap<>();
@@ -90,6 +91,7 @@ public final class ClientGateway implements AutoCloseable {
             case "CATALOG_INVALIDATED" -> catalogDirty.set(true);
             case "WIN_AVAILABLE" -> winDirty.set(true);
             case "ADMIN_LOG_UPDATED" -> adminLogsDirty.set(true);
+            case "ADMIN_CHAT_LOG_UPDATED" -> adminChatLogsDirty.set(true);
             case "SESSION_REVOKED" -> { token=null;user=null;arenaSubscriptions.clear();arenaSnapshots.clear();arenaWatchers.clear();chatQueue.clear();notice.set("Sesja została zakończona przez serwer."); }
             default -> { }
         }
@@ -150,7 +152,7 @@ public final class ClientGateway implements AutoCloseable {
         if(!Set.of("CREATE_DRAFT","UPDATE_DRAFT","PUBLISH_AUCTION","CANCEL_AUCTION","PLACE_BID","ADMIN_CREATE_USER","ADMIN_SET_USER_STATUS").contains(operation))synchronizeClock(result);
         if(!Boolean.TRUE.equals(result.ok())&&Set.of("SESSION_EXPIRED","ACCOUNT_DISABLED","AUTH_REQUIRED").contains(result.error().code())) { token=null;user=null; }
         boolean ok = Boolean.TRUE.equals(result.ok());
-        if (!Set.of("PING","LOG_BATCH","GET_BIDS","LIST_AUCTIONS","GET_AUCTION","GET_PHOTO","GET_PHOTO_CHUNK","PHOTO_CHUNK","ADMIN_SERVER_STATS","GET_REPORT_STATUS","GET_WIN_NOTICE","GET_USER_STATS","GET_AUCTION_OUTCOME","ADMIN_GET_AUDIT","GET_CHAT","SEND_CHAT","LIST_CHAT_PEERS","ADMIN_GET_LOGS","ADMIN_LIST_USERS").contains(operation)
+        if (!Set.of("PING","LOG_BATCH","GET_BIDS","LIST_AUCTIONS","GET_AUCTION","GET_PHOTO","GET_PHOTO_CHUNK","PHOTO_CHUNK","ADMIN_SERVER_STATS","GET_REPORT_STATUS","GET_WIN_NOTICE","GET_USER_STATS","GET_AUCTION_OUTCOME","ADMIN_GET_AUDIT","GET_CHAT","SEND_CHAT","LIST_CHAT_PEERS","ADMIN_GET_LOGS","ADMIN_GET_CHAT_LOGS","ADMIN_LIST_USERS").contains(operation)
             && (!ok || !Set.of("SUBSCRIBE_AUCTION","UNSUBSCRIBE_AUCTION").contains(operation))) {
             logs.append(ok ? "INFO" : "WARN", "COMMAND_RESULT", operation + ": " + (ok ? "OK" : result.error().code()), null, result.requestId());
         }
@@ -267,6 +269,7 @@ public final class ClientGateway implements AutoCloseable {
     public boolean winNoticesSupported() { return winNoticesSupported; }
     public boolean pollWinDirty() { return winDirty.getAndSet(false); }
     public boolean pollAdminLogsDirty() { return adminLogsDirty.getAndSet(false); }
+    public boolean pollAdminChatLogsDirty() { return adminChatLogsDirty.getAndSet(false); }
 
     public WinNotice unreadWin(Long expectedUser) throws IOException {
         authLock.lock();

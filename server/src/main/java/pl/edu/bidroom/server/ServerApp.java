@@ -25,6 +25,7 @@ public final class ServerApp implements AutoCloseable {
     private final Semaphore clientSlots;private final Semaphore bytes=new Semaphore(16*1024*1024);
     private final AtomicBoolean closed=new AtomicBoolean();private volatile boolean healthy=true;
     private final java.util.concurrent.atomic.AtomicLong lastAdminLogPush=new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong lastAdminChatLogPush=new java.util.concurrent.atomic.AtomicLong();
     public ServerApp(ServerConfig config,Clock clock) throws Exception {
         this.config=config;this.clock=clock;config.validate();clientSlots=new Semaphore(config.maxClients());
         try {
@@ -34,7 +35,7 @@ public final class ServerApp implements AutoCloseable {
             guard=DriverManager.getConnection(config.dbUrl(),credentials);
             boolean acquired=Boolean.TRUE.equals(Sql.one(guard,"SELECT pg_try_advisory_lock(710000)",r->r.getBoolean(1)));
             if(!acquired)throw new IllegalStateException("Dla tej bazy działa już serwer BidRoom.");
-            auth=new AuthService(db,clock);auth.bootstrap(config.adminLogin(),config.adminPassword());
+            auth=new AuthService(db,clock);auth.bootstrap(config.adminLogin(),config.adminPassword(),config.profile().equals("local"));
             CommandService commands=new CommandService(clock,config.hmacSecret());
             auctions=new AuctionService(db,auth,commands,clock,config.maxAuctions(),tasks);auctions.onFailure(this::unavailable);
             logs=new LogService(db,config.dataDir(),tasks,clock);logs.onSaved(this::notifyAdminLogs);tasks.onEvent(logs::record);reports=new ReportService(db,auctions.repository(),config.dataDir(),clock,logs,tasks);photos=new PhotoService(db,auth,auctions,commands,clock);
@@ -166,6 +167,13 @@ public final class ServerApp implements AutoCloseable {
     }
     private void broadcastChat(ChatMessage message) {
         Wire event=Wire.event("CHAT_MESSAGE",clock.instant(),message);
+        boolean pushAdminLog=false;
+        long now=System.nanoTime();
+        long prev=lastAdminChatLogPush.get();
+        if(now-prev>=TimeUnit.MILLISECONDS.toNanos(300)&&lastAdminChatLogPush.compareAndSet(prev,now)) {
+            pushAdminLog=true;
+        }
+        Wire adminEvent=pushAdminLog?Wire.event("ADMIN_CHAT_LOG_UPDATED",clock.instant(),Map.of()):null;
         for(ClientSessionHandler client:clients) {
             if(client.userId==null)continue;
             if(message.auctionId()!=null) {
@@ -175,6 +183,7 @@ public final class ServerApp implements AutoCloseable {
             } else {
                 client.send(event);
             }
+            if(adminEvent!=null&&client.admin) client.send(adminEvent);
         }
     }
     private void notifyOutbid(Long previousLeaderId,Auction auction) {

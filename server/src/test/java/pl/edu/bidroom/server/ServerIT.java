@@ -634,6 +634,33 @@ class ServerIT {
         assertEquals(dmText,dmHistoryBob.get(0).path("body").asText());
         assertEquals(0,charlie.request("GET_CHAT",Map.of("peerId",aliceId,"limit",50)).checked().path("items").size());
         assertEquals(1,bob.request("GET_CHAT",Map.of("limit",50)).checked().path("items").size());
+
+        assertEquals("FORBIDDEN",bob.request("ADMIN_GET_CHAT_LOGS",Map.of()).error().code());
+        BlockingQueue<Wire> adminChatEvents=new LinkedBlockingQueue<>();
+        RpcConnection admin=new RpcConnection("127.0.0.1",server.port(),false,adminChatEvents::add);sockets.add(admin);
+        admin.request("HELLO",Map.of()).checked();
+        admin.request("LOGIN",new Credentials("admin_test",password)).checked();
+        adminChatEvents.clear();
+
+        alice.request("SEND_CHAT",Map.of("body","Wiadomość do moderacji")).checked();
+        boolean gotChatLogPush=false;
+        long chatPushDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(!gotChatLogPush&&System.nanoTime()<chatPushDeadline) {
+            Wire ev=adminChatEvents.poll(200,TimeUnit.MILLISECONDS);
+            if(ev!=null&&"ADMIN_CHAT_LOG_UPDATED".equals(ev.eventType())) gotChatLogPush=true;
+        }
+        assertTrue(gotChatLogPush,"Administrator powinien otrzymać ADMIN_CHAT_LOG_UPDATED na żywo");
+
+        var allChatLogs=admin.request("ADMIN_GET_CHAT_LOGS",Map.of("pageSize",20)).checked().path("items");
+        assertEquals(4,allChatLogs.size());
+        var directLogs=admin.request("ADMIN_GET_CHAT_LOGS",Map.of("scope","DIRECT","query","prywatnie")).checked().path("items");
+        assertEquals(1,directLogs.size());
+        assertEquals("chat_alice",directLogs.get(0).path("senderLogin").asText());
+        assertTrue(directLogs.get(0).path("senderEnabled").asBoolean());
+
+        admin.request("ADMIN_SET_USER_STATUS",new UserStatus(aliceId,false,"Spam na czacie")).checked();
+        var afterBan=admin.request("ADMIN_GET_CHAT_LOGS",Map.of("user","chat_alice","pageSize",5)).checked().path("items");
+        assertFalse(afterBan.get(0).path("senderEnabled").asBoolean(),"Logi czatu powinny pokazywać zablokowany status nadawcy");
     }
 
     @Test void adminLogsEnrichUserContextSupportSearchAndPushLiveUpdates() throws Exception {

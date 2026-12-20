@@ -30,8 +30,28 @@ public final class AuthService {
         return db.transaction(c -> insert(c,login,display,hash,"USER",null));
     }
     public void bootstrap(String login,String password) throws Exception {
+        bootstrap(login,password,false);
+    }
+    public void bootstrap(String login,String password,boolean syncExistingPassword) throws Exception {
         if(login==null||password==null) return;
         String normalized=login(login);
+        record AdminHash(long id,PasswordHasher.Hash hash) { }
+        if(syncExistingPassword) {
+            AdminHash existing=db.read(c -> Sql.one(c,"SELECT id,password_hash,password_salt,password_iterations FROM app_user WHERE login_normalized=? AND role='ADMIN' AND enabled",
+                r -> new AdminHash(r.getLong("id"),new PasswordHasher.Hash(r.getBytes("password_hash"),r.getBytes("password_salt"),r.getInt("password_iterations"))),normalized));
+            if(existing!=null) {
+                if(!passwords.matches(password,existing.hash())) {
+                    PasswordHasher.Hash updated=passwords.create(password);
+                    db.transaction(c -> {
+                        Sql.advisory(c,ADMIN_LOCK);
+                        Sql.update(c,"UPDATE app_user SET password_hash=?,password_salt=?,password_iterations=?,updated_at=? WHERE id=?",
+                            updated.value(),updated.salt(),updated.iterations(),clock.instant(),existing.id());
+                        return null;
+                    });
+                }
+                return;
+            }
+        }
         if(db.read(c -> Sql.one(c,"SELECT id FROM app_user WHERE role='ADMIN' AND enabled",r->r.getLong(1)))!=null) return;
         PasswordHasher.Hash hash=passwords.create(password);
         db.transaction(c -> {

@@ -1,6 +1,8 @@
 package pl.edu.bidroom.server.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import pl.edu.bidroom.common.BusinessException;
+import pl.edu.bidroom.common.Json;
 import pl.edu.bidroom.common.Models.Auction;
 import pl.edu.bidroom.common.Models.ChatMessage;
 import pl.edu.bidroom.common.Models.ChatPeer;
@@ -177,6 +179,82 @@ public final class ChatService {
             Collections.reverse(chronological);
             return chronological;
         });
+    }
+
+    public List<JsonNode> adminLogs(String scope, String userQuery, String auctionQuery, String textQuery,
+                                    int offset, int limit) throws Exception {
+        String safeScope = scope == null ? "" : scope.strip().toUpperCase(java.util.Locale.ROOT);
+        require(safeScope.isEmpty() || Set.of("GLOBAL", "DIRECT", "AUCTION").contains(safeScope),
+            "BAD_REQUEST", "Nieprawidłowy zakres logów czatu.");
+        String userFilter = userQuery == null ? "" : userQuery.strip();
+        String userLike = "%" + escapeLike(userFilter.toLowerCase(java.util.Locale.ROOT)) + "%";
+        String auctionFilter = auctionQuery == null ? "" : auctionQuery.strip();
+        String auctionClean = auctionFilter.startsWith("#") ? auctionFilter.substring(1) : auctionFilter;
+        String textFilter = textQuery == null ? "" : textQuery.strip();
+        String textLike = "%" + escapeLike(textFilter.toLowerCase(java.util.Locale.ROOT)) + "%";
+
+        String sql =
+            "SELECT m.id, m.auction_id, m.recipient_id, m.sender_id, m.body, m.created_at, "
+                + "s.login_normalized AS sender_login, s.display_name AS sender_name, s.role AS sender_role, s.enabled AS sender_enabled, "
+                + "r.login_normalized AS recipient_login, r.display_name AS recipient_name, "
+                + "a.auction_number, a.title AS auction_title "
+                + "FROM chat_message m "
+                + "JOIN app_user s ON s.id = m.sender_id "
+                + "LEFT JOIN app_user r ON r.id = m.recipient_id "
+                + "LEFT JOIN auction a ON a.id = m.auction_id "
+                + "WHERE (? = '' "
+                + "       OR (? = 'GLOBAL' AND m.auction_id IS NULL AND m.recipient_id IS NULL) "
+                + "       OR (? = 'DIRECT' AND m.recipient_id IS NOT NULL) "
+                + "       OR (? = 'AUCTION' AND m.auction_id IS NOT NULL)) "
+                + "  AND (? = '' OR m.sender_id::text = ? OR m.recipient_id::text = ? "
+                + "       OR lower(s.login_normalized) LIKE ? ESCAPE '\\' "
+                + "       OR lower(s.display_name) LIKE ? ESCAPE '\\' "
+                + "       OR lower(coalesce(r.login_normalized, '')) LIKE ? ESCAPE '\\' "
+                + "       OR lower(coalesce(r.display_name, '')) LIKE ? ESCAPE '\\') "
+                + "  AND (? = '' OR m.auction_id::text = ? OR a.auction_number::text = ?) "
+                + "  AND (? = '' OR lower(m.body) LIKE ? ESCAPE '\\' "
+                + "       OR lower(s.login_normalized) LIKE ? ESCAPE '\\' "
+                + "       OR lower(s.display_name) LIKE ? ESCAPE '\\' "
+                + "       OR lower(coalesce(r.login_normalized, '')) LIKE ? ESCAPE '\\' "
+                + "       OR lower(coalesce(r.display_name, '')) LIKE ? ESCAPE '\\' "
+                + "       OR lower(coalesce(a.title, '')) LIKE ? ESCAPE '\\') "
+                + "ORDER BY m.id DESC LIMIT ? OFFSET ?";
+
+        return db.read(c -> Sql.<JsonNode>list(c, sql, rs -> {
+            var o = Json.object();
+            o.put("id", rs.getLong("id"));
+            UUID aid = rs.getObject("auction_id", UUID.class);
+            long rawRec = rs.getLong("recipient_id");
+            Long recId = rs.wasNull() ? null : rawRec;
+            String kind = aid != null ? "AUCTION" : recId != null ? "DIRECT" : "GLOBAL";
+            o.put("scope", kind);
+            o.put("body", rs.getString("body"));
+            o.put("createdAt", rs.getTimestamp("created_at").toInstant().toString());
+            o.put("senderId", rs.getLong("sender_id"));
+            o.put("senderLogin", rs.getString("sender_login"));
+            o.put("senderName", rs.getString("sender_name"));
+            o.put("senderRole", rs.getString("sender_role"));
+            o.put("senderEnabled", rs.getBoolean("sender_enabled"));
+            if (recId == null) o.putNull("recipientId");
+            else o.put("recipientId", recId);
+            o.put("recipientLogin", rs.getString("recipient_login"));
+            o.put("recipientName", rs.getString("recipient_name"));
+            if (aid == null) o.putNull("auctionId");
+            else o.put("auctionId", aid.toString());
+            long num = rs.getLong("auction_number");
+            if (rs.wasNull()) o.putNull("auctionNumber");
+            else o.put("auctionNumber", num);
+            o.put("auctionTitle", rs.getString("auction_title"));
+            return o;
+        }, safeScope, safeScope, safeScope, safeScope,
+            userFilter, userFilter, userFilter, userLike, userLike, userLike, userLike,
+            auctionFilter, auctionFilter, auctionClean,
+            textFilter, textLike, textLike, textLike, textLike, textLike, textLike,
+            limit, offset));
+    }
+
+    private static String escapeLike(String raw) {
+        return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     private void enforceRateLimit(Long userId) {

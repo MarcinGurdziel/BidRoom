@@ -12,6 +12,7 @@ if (!(Test-Path -LiteralPath (Join-Path $pgBin 'pg_ctl.exe'))) {
     (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash | Set-Content (Join-Path $pgRoot 'archive.sha256')
 }
 $secretPath = Join-Path $BidRoomHome 'server-secrets.json'
+$defaultLocalAdminPassword = 'BidRoomAdmin2026!'
 if (!(Test-Path -LiteralPath $secretPath)) {
     function New-Secret {
         $bytes=New-Object byte[] 32
@@ -20,7 +21,7 @@ if (!(Test-Path -LiteralPath $secretPath)) {
     }
     $secrets = @{
         BIDROOM_DB_URL='jdbc:postgresql://127.0.0.1:55432/bidroom_dev'; BIDROOM_DB_USER='bidroom'; BIDROOM_DB_PASSWORD=(New-Secret)
-        BIDROOM_COMMAND_HMAC_SECRET=(New-Secret); BIDROOM_PROFILE='local'; BIDROOM_BOOTSTRAP_ADMIN_LOGIN='administrator'; BIDROOM_BOOTSTRAP_ADMIN_PASSWORD=(New-Secret)
+        BIDROOM_COMMAND_HMAC_SECRET=(New-Secret); BIDROOM_PROFILE='local'; BIDROOM_BOOTSTRAP_ADMIN_LOGIN='administrator'; BIDROOM_BOOTSTRAP_ADMIN_PASSWORD=$defaultLocalAdminPassword
         BIDROOM_DATA_DIR=(Join-Path $BidRoomHome 'server'); BIDROOM_DB_ADMIN_PASSWORD=(New-Secret)
     }
     $secrets | ConvertTo-Json | Set-Content -LiteralPath $secretPath -Encoding utf8
@@ -29,6 +30,10 @@ if (!(Test-Path -LiteralPath $secretPath)) {
     if ($LASTEXITCODE -ne 0) { throw 'Nie ustawiono prywatnych uprawnień konfiguracji.' }
 }
 $settings = Get-Content -LiteralPath $secretPath -Raw | ConvertFrom-Json
+if ($settings.BIDROOM_PROFILE -eq 'local' -and $settings.BIDROOM_BOOTSTRAP_ADMIN_PASSWORD -and $settings.BIDROOM_BOOTSTRAP_ADMIN_PASSWORD.Length -eq 44 -and $settings.BIDROOM_BOOTSTRAP_ADMIN_PASSWORD.EndsWith('=')) {
+    $settings.BIDROOM_BOOTSTRAP_ADMIN_PASSWORD = $defaultLocalAdminPassword
+    $settings | ConvertTo-Json | Set-Content -LiteralPath $secretPath -Encoding utf8
+}
 if (!(Test-Path -LiteralPath (Join-Path $data 'PG_VERSION'))) {
     $pw = Join-Path $BidRoomHome 'init-password.tmp'
     try {
@@ -73,4 +78,4 @@ try {
     }
 } finally { Remove-Item Env:PGPASSWORD }
 & (Join-Path $pgBin 'pg_isready.exe') -h 127.0.0.1 -p 55432
-Write-Output 'Bazy dev/test gotowe; dane i sekrety poza OneDrive. Hasło administratora aplikacji znajduje się w prywatnym server-secrets.json.'
+Write-Output "Bazy dev/test gotowe. Konto administratora (local): login '$($settings.BIDROOM_BOOTSTRAP_ADMIN_LOGIN)', haslo '$($settings.BIDROOM_BOOTSTRAP_ADMIN_PASSWORD)'."

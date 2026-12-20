@@ -63,6 +63,7 @@ public final class MainController {
     private boolean catalogRefreshQueued;
     private ServerMonitor monitor;
     private AdminLogsView adminLogsView;
+    private AdminChatLogsView adminChatLogsView;
     private Label reportStatus;private boolean reportReady,reportLoading;private long lastReport;
     private TextField search,amount;private ComboBox<String> category,sortBox;private TilePane cards;private HBox pagination;
     private FlowPane statsBar;
@@ -164,6 +165,7 @@ public final class MainController {
         if(searchDebounce!=null)searchDebounce.stop();
         if(delayedNotice!=null)delayedNotice.stop();
         if(adminLogsView!=null)adminLogsView.dispose();
+        if(adminChatLogsView!=null)adminChatLogsView.dispose();
         if(winCelebration!=null)winCelebration.stop();
         if(photos!=null)photos.close();
         if(wins!=null)wins.close();
@@ -212,6 +214,7 @@ public final class MainController {
                     else if (view.equals("arena") && arenaView != null) loadArena();
                     else if (view.equals("chat") && chatRoomView != null) chatRoomView.refreshAll();
                     else if (view.equals("admin-logs") && adminLogsView != null) adminLogsView.refreshNow();
+                    else if (view.equals("admin-chat-logs") && adminChatLogsView != null) adminChatLogsView.refreshNow();
                     else if (view.equals("detail") && selected != null) openAuction(selected.auctionId());
                     if (isRightChatDockVisible() && rightChatDock != null) rightChatDock.reload();
                     event.consume();
@@ -492,6 +495,7 @@ public final class MainController {
         }
         if(view.equals("admin-stats")) monitor.refresh();
         if(view.equals("admin-logs")&&adminLogsView!=null) adminLogsView.tick();
+        if(view.equals("admin-chat-logs")&&adminChatLogsView!=null) adminChatLogsView.tick();
         if(view.equals("chat")&&chatRoomView!=null) chatRoomView.syncOnline();
         if(isRightChatDockVisible()&&rightChatDock!=null) rightChatDock.syncOnline();
         if(view.equals("detail")&&auctionChat!=null) auctionChat.syncOnline();
@@ -513,6 +517,7 @@ public final class MainController {
             if(selected!=null) offers.refresh();
             if(view.equals("chat")&&chatRoomView!=null) chatRoomView.refreshAll();
             if(view.equals("admin-logs")&&adminLogsView!=null) adminLogsView.refreshNow();
+            if(view.equals("admin-chat-logs")&&adminChatLogsView!=null) adminChatLogsView.refreshNow();
             if(isRightChatDockVisible()&&rightChatDock!=null) rightChatDock.reload();
             if(view.equals("detail")&&auctionChat!=null) auctionChat.reload();
         }
@@ -1594,11 +1599,12 @@ public final class MainController {
         Button accounts=button("Konta",this::users);accounts.setId("adminAccounts");
         Button auditTab=button("Audyt",this::adminAudit);auditTab.setId("adminAudit");
         Button logs=button("Logi klienta i serwera",this::logs);logs.setId("adminLogs");
+        Button chatLogs=button("Logi czatu",this::chatLogs);chatLogs.setId("adminChatLogs");
         Button create=button("+ Utwórz konto",this::createUser);create.setId("adminCreate");
-        FlowPane tabs=new FlowPane(10,10,state,auctionsTab,accounts,auditTab,logs,create);
+        FlowPane tabs=new FlowPane(10,10,state,auctionsTab,accounts,auditTab,logs,chatLogs,create);
         tabs.getStyleClass().add("admin-tabs");
-        for (Button tab:List.of(state,auctionsTab,accounts,auditTab,logs)) tab.getStyleClass().add("admin-tab");
-        state.setUserData("admin-stats");auctionsTab.setUserData("admin-auctions");accounts.setUserData("admin-users");auditTab.setUserData("admin-audit");logs.setUserData("admin-logs");
+        for (Button tab:List.of(state,auctionsTab,accounts,auditTab,logs,chatLogs)) tab.getStyleClass().add("admin-tab");
+        state.setUserData("admin-stats");auctionsTab.setUserData("admin-auctions");accounts.setUserData("admin-users");auditTab.setUserData("admin-audit");logs.setUserData("admin-logs");chatLogs.setUserData("admin-chat-logs");
         content.getChildren().add(tabs);
         scroll.setVvalue(0);
         serverStats();
@@ -1905,6 +1911,33 @@ public final class MainController {
         if (adminLogsView != null) adminLogsView.dispose();
         adminLogsView = new AdminLogsView(gateway, stage, this::message);
         adminBody(adminLogsView);
+    }
+
+    private void chatLogs() {
+        generation++;view="admin-chat-logs";
+        if (adminChatLogsView != null) adminChatLogsView.dispose();
+        adminChatLogsView = new AdminChatLogsView(gateway, stage, this::message, this::moderateChatUser);
+        adminBody(adminChatLogsView);
+    }
+
+    private void moderateChatUser(long userId, String login, String displayName, boolean currentlyEnabled,
+                                  String defaultReason, Runnable onCompleted) {
+        TextInputDialog reason = new TextInputDialog(defaultReason == null ? "" : defaultReason);
+        prepareDialog(reason, currentlyEnabled ? "Blokada użytkownika (czat)" : "Odblokowanie użytkownika");
+        reason.setHeaderText(displayName + " (@" + login + ", #" + userId + ")");
+        reason.setContentText("Powód");
+        localizeButtons(reason.getDialogPane(), currentlyEnabled ? "Zablokuj" : "Odblokuj", "Anuluj");
+        reason.showAndWait().ifPresent(text -> {
+            String actionLabel = currentlyEnabled ? "Zablokować konto @" + login + "?" : "Odblokować konto @" + login + "?";
+            if (confirm(actionLabel, text)) {
+                run(null, () -> gateway.request("ADMIN_SET_USER_STATUS", new UserStatus(userId, !currentlyEnabled, text)), result -> {
+                    message(currentlyEnabled
+                        ? "Zablokowano konto @" + login + " i zakończono jego sesję."
+                        : "Odblokowano konto @" + login + ".", false);
+                    if (onCompleted != null) onCompleted.run();
+                });
+            }
+        });
     }
     private <T> void run(Button button,Callable<T> work,Consumer<T> success) { run(button,work,success,()->{}); }
     private <T> void run(Button button,Callable<T> work,Consumer<T> success,Runnable failure) {
