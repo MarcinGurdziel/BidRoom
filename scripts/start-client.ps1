@@ -1,6 +1,11 @@
-﻿param([string]$Session='default',[int]$Port=5001,[string]$ServerHost='127.0.0.1')
+﻿param(
+    [string]$Session='default',
+    [ValidateRange(1,65535)][int]$Port=5001,
+    [string]$ServerHost='127.0.0.1'
+)
 . "$PSScriptRoot/env.ps1"
 if ($Session -notmatch '^[A-Za-z0-9_-]{1,40}$') { throw 'Nieprawidłowa nazwa sesji.' }
+if ($ServerHost -notmatch '^[A-Za-z0-9.\-:\[\]]{1,253}$') { throw 'Nieprawidłowy adres hosta serwera.' }
 $clientJar=Join-Path $ProjectRoot 'client/target/client-1.4.0.jar'
 if (!(Test-Path -LiteralPath $clientJar)) { throw 'Brak zbudowanego klienta. Uruchom najpierw 0-Przygotuj-projekt.cmd (lub scripts/build-project.ps1).' }
 $data=Join-Path $BidRoomHome "clients/$Session"

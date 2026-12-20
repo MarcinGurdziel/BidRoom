@@ -62,7 +62,26 @@ Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu 
 
 ---
 
-## 6. Zakres zmodyfikowanych plików
+## 6. Audyt cyberbezpieczeństwa i utwardzenie aplikacji (Security Hardening)
+
+Przeprowadzono pełny przegląd bezpieczeństwa kodu (`common`, `server`, `client`, migracje SQL, skrypty PowerShell i konfiguracja `deploy/`) z natychmiastowym załataniem wykrytych luk (przy zachowaniu stałego hasła administratora w profilu `local` na potrzeby prezentacji):
+
+- **Usunięcie krytycznej luki DoS przez bajt NUL (`\u0000`) (`Dispatcher.java`, `ClientSessionHandler.java`):** dodano rekursywne odrzucanie bajtu NUL w całym drzewie JSON każdego przychodzącego żądania (zanim trafi do usług i PostgreSQL) oraz rozróżnienie w `ClientSessionHandler` błędów danych PostgreSQL (`SQLState 22xxx`) od realnych awarii połączenia/bazy, co uniemożliwia awaryjne zatrzymanie serwera pojedynczą ramką.
+- **Ochrona przed CSV Formula Injection (CWE-1236) i fałszowaniem logów (`CsvExporter.java`, `AuthService.java`, `AuctionService.java`, `ChatService.java`, `ReportService.java`):** neutralizacja komórek zaczynających się od `=`, `+`, `-`, `@`, `\t`, `\r` apostrofem przed eksportem do Excela, blokada znaków sterujących ASCII (w tym ANSI `ESC` i `\r`/`\n` w polach jednoliniowych) oraz znaków Unicode Bidi override (`U+202A–202E`, `U+2066–2069`) w danych wejściowych, logach i raportach `.txt`.
+- **Walidacja argumentów w launcherach PowerShell i hardening bazy (`scripts/launch.ps1`, `scripts/start-client.ps1`, `scripts/assert-server.ps1`, `scripts/start-db.ps1`):** ścisła walidacja adresu hosta (`^[A-Za-z0-9.\-:\[\]]{1,253}$`) i zakresu portu (`1..65535`) eliminująca możliwość wstrzyknięcia dodatkowych flag JVM, ograniczenie uprawnień roli `bidroom` (`NOSUPERUSER NOCREATEDB NOCREATEROLE`) i bezpieczne escapowanie hasła przy tworzeniu roli oraz ograniczenie ACL tymczasowego pliku hasła `initdb`.
+- **Ograniczenia zasobów, rate-limiting i ochrona przed DoS (`Dispatcher.java`, `AuthService.java`, `PhotoService.java`, `LogService.java`, `ChatService.java`, `ServerApp.java`):**
+  - objęto `SESSION_RESUME` limitem `RateLimiter` oraz rejestrowaniem nieudanych prób (`SESSION_RESUME_FAILED`) i czyszczeniem poprzednich subskrypcji przy zmianie sesji na tym samym gnieździe,
+  - wprowadzono limit sesji na użytkownika (16, z wypieraniem najstarszej własnej sesji), limit współbieżnych uploadów zdjęć na użytkownika (2) oraz natychmiastowe zwalnianie slotów i buforów po `PHOTO_FINISH` (z zachowaniem idempotentnego replay), limity wymiarów zdjęć (`8192×8192`) i bezpieczną obsługę uszkodzonych obrazów,
+  - dodano rate-limiting paczek `LOG_BATCH` (150 wpisów/min/użytkownik) i walidację `eventType`, limit połączeń TCP na adres IP dla klientów nielokalnych (`max(6, maxClients/2)`), limit odpowiedzi UDP LAN Discovery (30/s) oraz okresowe czyszczenie map okien rate-limitingu.
+- **Kryptografia, ścieżki, zapytania SQL i konteneryzacja (`RpcConnection.java`, `CommandService.java`, `PhotoTransfer.java`, `ClientGateway.java`, `ReportService.java`, `AuctionRepository.java`, `deploy/*`):**
+  - wymuszono po stronie klienta wyłącznie `TLSv1.3` / `TLSv1.2`,
+  - zastosowano stałoczasowe porównywanie (`MessageDigest.isEqual`) dla skrótów HMAC i SHA-256,
+  - dodano eskejpowanie znaków wieloznacznych SQL `LIKE` (`%`, `_`, `\`) w wyszukiwarce aukcji i użytkowników, ukryto konto systemowe `demo_seller` przed czatem prywatnym, dodano kontrolę ścieżek raportów (`safeFile`) i limity rozmiaru pobieranych raportów po stronie klienta (`4 MB` podgląd / `16 MB` zapis),
+  - utwardzono kontener produkcyjny w `deploy/compose.production.yaml` (`cap_drop: [ALL]`, `no-new-privileges:true`) oraz walidację domeny (`..`) w skryptach `deploy/`.
+
+---
+
+## 7. Zakres zmodyfikowanych plików
 
 | Plik | Najważniejsze zmiany |
 |---|---|
@@ -105,8 +124,8 @@ Dokument stanowi skrótowe podsumowanie usprawnień wprowadzonych po przejęciu 
 
 ---
 
-## 7. Weryfikacja
+## 8. Weryfikacja
 
-- **Budowanie i testy jednostkowe:** `scripts/build-project.ps1` (`./mvnw.cmd -B -ntp clean package`) — `BUILD SUCCESS` dla wszystkich 5 modułów (`bidroom`, `common`, `server`, `client`, `loadtest`), wszystkie testy jednostkowe zaliczone (18 testów).
-- **Testy integracyjne PostgreSQL i TLS:** `scripts/test.ps1 -Integration` — `BUILD SUCCESS`, 33 testy integracyjne (`ServerIT` + `TlsIT`, w tym migracje `V005`–`V006`, lista rozmówców online, czat ogólny/prywatny/aukcyjny z emotkami oraz wzbogacone logi administratora z powiadomieniami `ADMIN_LOG_UPDATED` na żywo) zakończone bez błędów.
+- **Budowanie i testy jednostkowe:** `scripts/build-project.ps1` (`./mvnw.cmd -B -ntp clean package`) — `BUILD SUCCESS` dla wszystkich 5 modułów (`bidroom`, `common`, `server`, `client`, `loadtest`), wszystkie testy jednostkowe zaliczone (19 testów, w tym neutralizacja CSV Formula Injection i znaków sterujących).
+- **Testy integracyjne PostgreSQL i TLS:** `scripts/test.ps1 -Integration` — `BUILD SUCCESS`, 34 testy integracyjne (`ServerIT` + `TlsIT`, w tym migracje `V005`–`V006`, lista rozmówców online, czat ogólny/prywatny/aukcyjny z emotkami, wzbogacone logi administratora z powiadomieniami na żywo oraz kompleksowy test utwardzenia bezpieczeństwa: blokada DoS bajtem NUL, znaków sterujących, wildcardów `LIKE`, limitu uploadu zdjęć, ukrycia `demo_seller`, limitu `LOG_BATCH` i `SESSION_RESUME`) zakończone bez błędów.
 - **Testy GUI i layoutu:** `scripts/test-gui.ps1 -LayoutScales` — wynik `GUI_SMOKE_PASSED` dla wszystkich trzech skal DPI (`100%`, `125%`, `150%`), w tym pozytywna weryfikacja braku przesunięcia układu przy wejściu do zakładki **Arena (2–4)**, wyboru użytkownika z listy rozmów, wysłania wiadomości prywatnej z emotką oraz przegląd zrzutów ekranu.

@@ -37,6 +37,9 @@ if ($settings.BIDROOM_PROFILE -eq 'local' -and $settings.BIDROOM_BOOTSTRAP_ADMIN
 if (!(Test-Path -LiteralPath (Join-Path $data 'PG_VERSION'))) {
     $pw = Join-Path $BidRoomHome 'init-password.tmp'
     try {
+        New-Item -ItemType File -Force -Path $pw | Out-Null
+        $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        & icacls.exe $pw '/inheritance:r' '/grant:r' "${identity}:(F)" 'SYSTEM:(F)' | Out-Null
         $settings.BIDROOM_DB_ADMIN_PASSWORD | Set-Content -LiteralPath $pw -Encoding ascii
         & (Join-Path $pgBin 'initdb.exe') -D $data -U bidroom_admin --auth=scram-sha-256 "--pwfile=$pw" --encoding=UTF8 --locale=C
         if ($LASTEXITCODE -ne 0) { throw 'initdb nie powiodło się.' }
@@ -67,7 +70,10 @@ try {
     $psql = Join-Path $pgBin 'psql.exe'
     $exists = & $psql -h 127.0.0.1 -p 55432 -U bidroom_admin -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname='bidroom'"
     if ($exists -ne '1') {
-        $sql = "CREATE ROLE bidroom LOGIN PASSWORD '$($settings.BIDROOM_DB_PASSWORD)';"
+        $rawDbPwd = [string]$settings.BIDROOM_DB_PASSWORD
+        if ([string]::IsNullOrWhiteSpace($rawDbPwd) -or $rawDbPwd -match '[\r\n\0]') { throw 'Nieprawidłowy format hasła bazy danych w server-secrets.json.' }
+        $escapedDbPwd = $rawDbPwd.Replace("'", "''")
+        $sql = "CREATE ROLE bidroom LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '$escapedDbPwd';"
         $sql | & $psql -h 127.0.0.1 -p 55432 -U bidroom_admin -d postgres -v ON_ERROR_STOP=1 -q
         if ($LASTEXITCODE -ne 0) { throw 'Nie utworzono roli aplikacji.' }
     }

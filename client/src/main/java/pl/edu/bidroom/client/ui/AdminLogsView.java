@@ -659,8 +659,10 @@ final class AdminLogsView extends VBox {
             case "LOGOUT" -> "Wylogowanie";
             case "REGISTER" -> "Rejestracja";
             case "SESSION_RESUME" -> "Wznowienie sesji";
+            case "SESSION_RESUME_FAILED" -> "Błąd wznowienia sesji";
             case "CLIENT_CONNECTED" -> "Połączenie TCP";
             case "CLIENT_DISCONNECTED" -> "Rozłączenie";
+            case "CONNECTION_RATE_LIMITED" -> "Limit połączeń IP";
             case "BID_PLACED" -> "Nowa oferta";
             case "AUCTION_PUBLISHED" -> "Publikacja aukcji";
             case "AUCTION_CANCELLED" -> "Anulowanie aukcji";

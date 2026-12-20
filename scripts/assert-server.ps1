@@ -1,5 +1,6 @@
-﻿param([int]$Port=5001,[string]$ExpectedVersion='',[string]$ServerHost='127.0.0.1',[int]$TimeoutMs=2500,[switch]$RequireDirectChat)
+﻿param([ValidateRange(1,65535)][int]$Port=5001,[string]$ExpectedVersion='',[string]$ServerHost='127.0.0.1',[int]$TimeoutMs=2500,[switch]$RequireDirectChat)
 $ErrorActionPreference='Stop'
+if ($ServerHost -notmatch '^[A-Za-z0-9.\-:\[\]]{1,253}$') { throw 'Nieprawidlowy adres hosta serwera.' }
 # Check the actual BidRoom protocol, not merely an open TCP port.
 $tcp=[Net.Sockets.TcpClient]::new()
 try {

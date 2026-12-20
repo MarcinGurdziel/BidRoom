@@ -32,6 +32,7 @@ public final class Dispatcher {
         require(request.protocolVersion()==2,"PROTOCOL_UNSUPPORTED","Nieobsługiwana wersja protokołu.");
         require(session.hello||"HELLO".equals(request.operation()),"BAD_REQUEST","Najpierw wyślij HELLO.");
         JsonNode p=request.payload();require(p!=null&&p.isObject(),"BAD_REQUEST","Nieprawidłowe dane polecenia.");String op=request.operation();
+        require(!containsNulByte(p),"BAD_REQUEST","Niedozwolony znak sterujący w żądaniu.");
         if(op.equals("HELLO")) { session.hello=true;return ok(id,Map.of("serverVersion","1.4.0","maxClients",config.maxClients(),"maxLiveAuctions",config.maxAuctions(),"available",true,"winNotices",true,"chat",chat!=null,"directChat",chat!=null)); }
         if(op.equals("PING"))return ok(id,Map.of("available",true));
         if(op.equals("REGISTER")) {
@@ -46,7 +47,8 @@ public final class Dispatcher {
             AuthService.Login login;
             try { login=auth.login(creds); }
             catch(BusinessException ex) {
-                String handle=creds.login()==null?"?":creds.login().strip();
+                String handle=AuthService.sanitizeSingleLine(creds.login(),64);
+                if(handle.isEmpty()) handle="?";
                 logs.record("WARN","LOGIN_FAILED",null,null,"Nieudane logowanie @"+handle+" z "+session.address()+" ("+ex.code()+")");
                 throw ex;
             }
@@ -60,9 +62,21 @@ public final class Dispatcher {
             return ok(id,login);
         }
         if(op.equals("SESSION_RESUME")) {
-            String token=string(p,"token",256);User user=auth.authenticate(token);
+            limiter.check(session.address());
+            String token=string(p,"token",256);
+            User user;
+            try { user=auth.authenticate(token); }
+            catch(BusinessException ex) {
+                logs.record("WARN","SESSION_RESUME_FAILED",null,null,"Nieudane wznowienie sesji z "+session.address()+" ("+ex.code()+")");
+                throw ex;
+            }
+            if(session.userId!=null&&!session.userId.equals(user.id())) {
+                reports.clear(session.userId);photos.clear(session.userId);
+            }
+            var oldSubs=List.copyOf(session.subscriptions);
             session.token=token;session.userId=user.id();session.admin=user.admin();session.userLogin=user.login();session.userDisplayName=user.displayName();
             session.subscriptions.clear();
+            oldSubs.forEach(watcherNotifier);
             logs.record("INFO","SESSION_RESUME",user.id(),null,"Wznowiono sesję: "+user.displayName()+" (@"+user.login()+") z "+session.address());
             return ok(id,Map.of("user",user));
         }
@@ -104,7 +118,8 @@ public final class Dispatcher {
                 Wire res=auctions.mutate(user,id,op,cancel);
                 if(Boolean.TRUE.equals(res.ok())) {
                     long num=res.payload().path("auctionNumber").asLong();
-                    String reason=cancel.reason()==null||cancel.reason().isBlank()?"brak powodu":cancel.reason();
+                    String reason=AuthService.sanitizeSingleLine(cancel.reason(),200);
+                    if(reason.isEmpty()) reason="brak powodu";
                     logs.record("WARN","AUCTION_CANCELLED",user.id(),cancel.auctionId(),user.displayName()+" (@"+user.login()+") anulował(a) aukcję #"+num+" — "+reason);
                 }
                 return res;
@@ -177,12 +192,13 @@ public final class Dispatcher {
                 // Hashing is bounded and performed without holding a pooled connection.
                 PasswordHasher.Hash hash=input instanceof NewUser n?auth.hash(n.password()):null;
                 var outcome=db.transaction(c->{Sql.advisory(c,AuthService.ADMIN_LOCK);User active=auth.active(c,user.id(),true);return commands.execute(c,active,id,op,input,()->input instanceof NewUser n?auth.adminCreate(c,active,n,hash):auth.setStatus(c,active,(UserStatus)input));});
-                if(Boolean.TRUE.equals(outcome.response().ok())) {
+                if(!outcome.replayed()&&Boolean.TRUE.equals(outcome.response().ok())) {
                     if(input instanceof NewUser n) {
-                        logs.record("INFO","ADMIN_CREATE_USER",user.id(),null,"Administrator @"+user.login()+" utworzył konto @"+n.login()+" ("+n.role()+")");
+                        logs.record("INFO","ADMIN_CREATE_USER",user.id(),null,"Administrator @"+user.login()+" utworzył konto @"+AuthService.sanitizeSingleLine(n.login(),32)+" ("+n.role()+")");
                     } else if(input instanceof UserStatus s) {
                         if(!s.enabled()) auth.revoke(s.userId());
-                        String reason=s.reason()==null||s.reason().isBlank()?"":" — "+s.reason();
+                        String cleanReason=AuthService.sanitizeSingleLine(s.reason(),200);
+                        String reason=cleanReason.isEmpty()?"":" — "+cleanReason;
                         logs.record("WARN","ADMIN_USER_STATUS",user.id(),null,"Administrator @"+user.login()+(s.enabled()?" odblokował":" zablokował")+" konto #"+s.userId()+reason);
                     }
                 }
@@ -289,4 +305,20 @@ public final class Dispatcher {
         return value.booleanValue();
     }
     private static Instant instant(JsonNode p,String name,Instant fallback) { try { return p.hasNonNull(name)?Instant.parse(string(p,name,40)):fallback; }catch(Exception e) { throw new BusinessException("BAD_REQUEST","Nieprawidłowa data."); } }
+    private static boolean containsNulByte(JsonNode node) {
+        if(node==null) return false;
+        if(node.isTextual()) return node.textValue().indexOf('\u0000')>=0;
+        if(node.isObject()) {
+            var fields=node.fields();
+            while(fields.hasNext()) {
+                var entry=fields.next();
+                if(entry.getKey().indexOf('\u0000')>=0||containsNulByte(entry.getValue())) return true;
+            }
+        } else if(node.isArray()) {
+            for(JsonNode item:node) {
+                if(containsNulByte(item)) return true;
+            }
+        }
+        return false;
+    }
 }

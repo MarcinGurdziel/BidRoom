@@ -22,6 +22,7 @@ public final class ServerApp implements AutoCloseable {
     private Database db;private Connection guard;private AuctionService auctions;private AuthService auth;private LogService logs;private ReportService reports;private PhotoService photos;private ChatService chat;private final TaskRegistry tasks=new TaskRegistry();private final long started=System.nanoTime();
     private ServerSocket listener;private DatagramSocket discoverySocket;private final ExecutorService executor=Executors.newVirtualThreadPerTaskExecutor();
     private final Set<ClientSessionHandler> clients=ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String,java.util.concurrent.atomic.AtomicInteger> connectionsPerIp=new ConcurrentHashMap<>();
     private final Semaphore clientSlots;private final Semaphore bytes=new Semaphore(16*1024*1024);
     private final AtomicBoolean closed=new AtomicBoolean();private volatile boolean healthy=true;
     private final java.util.concurrent.atomic.AtomicLong lastAdminLogPush=new java.util.concurrent.atomic.AtomicLong();
@@ -78,13 +79,19 @@ public final class ServerApp implements AutoCloseable {
     private Void serveDiscovery(DatagramSocket socket) {
         byte[] buffer = new byte[256];
         byte[] replyBytes = (LanDiscovery.RESPONSE_PREFIX + port()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        long windowSecond = 0;
+        int repliesInWindow = 0;
         while (isHealthy() && !socket.isClosed()) {
             try {
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
                 socket.receive(packet);
                 String text = new String(packet.getData(), packet.getOffset(), packet.getLength(), java.nio.charset.StandardCharsets.UTF_8).strip();
                 if (LanDiscovery.REQUEST.equals(text) && LanDiscovery.isPrivateOrLocalClientTarget(packet.getAddress())) {
-                    socket.send(new DatagramPacket(replyBytes, replyBytes.length, packet.getAddress(), packet.getPort()));
+                    long sec = System.nanoTime() / 1_000_000_000L;
+                    if (sec != windowSecond) { windowSecond = sec; repliesInWindow = 0; }
+                    if (++repliesInWindow <= 30) {
+                        socket.send(new DatagramPacket(replyBytes, replyBytes.length, packet.getAddress(), packet.getPort()));
+                    }
                 }
             } catch (IOException e) {
                 if (closed.get() || socket.isClosed()) break;
@@ -93,17 +100,47 @@ public final class ServerApp implements AutoCloseable {
         return null;
     }
     private Void accept(Dispatcher dispatcher) {
+        int maxPerRemoteIp=Math.max(6,config.maxClients()/2);
         while(isHealthy()) {
             try {
                 Socket socket=listener.accept();
                 if(!clientSlots.tryAcquire()) { socket.close();continue; }
-                ClientSessionHandler client=new ClientSessionHandler(socket,dispatcher,executor,bytes,c->{var subs=List.copyOf(c.subscriptions);c.subscriptions.clear();clients.remove(c);clientSlots.release();subs.forEach(this::notifyWatchers);String who=c.userId!=null?c.userDisplayName+" (@"+c.userLogin+", #"+c.userId+") z "+c.address():"niezalogowany klient z "+c.address();logs.record("INFO","CLIENT_DISCONNECTED",c.userId,null,"Rozłączono: "+who);},this::unavailable,tasks);
+                InetAddress remoteAddr=socket.getInetAddress();
+                String ipKey=remoteAddr==null?"unknown":remoteAddr.getHostAddress();
+                boolean enforcePerIp=remoteAddr!=null&&!remoteAddr.isLoopbackAddress();
+                if(enforcePerIp&&!tryAcquireIpSlot(ipKey,maxPerRemoteIp)) {
+                    clientSlots.release();
+                    try { socket.close(); } catch(IOException ignored) { }
+                    logs.record("WARN","CONNECTION_RATE_LIMITED",null,null,"Odrzucono nadmiarowe połączenie TCP z "+ipKey+" (limit na IP: "+maxPerRemoteIp+")");
+                    continue;
+                }
+                ClientSessionHandler client=new ClientSessionHandler(socket,dispatcher,executor,bytes,c->{
+                    var subs=List.copyOf(c.subscriptions);c.subscriptions.clear();
+                    clients.remove(c);
+                    if(enforcePerIp) releaseIpSlot(ipKey);
+                    clientSlots.release();
+                    subs.forEach(this::notifyWatchers);
+                    String who=c.userId!=null?c.userDisplayName+" (@"+c.userLogin+", #"+c.userId+") z "+c.address():"niezalogowany klient z "+c.address();
+                    logs.record("INFO","CLIENT_DISCONNECTED",c.userId,null,"Rozłączono: "+who);
+                },this::unavailable,tasks);
                 clients.add(client);
                 try { executor.submit(tasks.track("CLIENT","połączenie",client));logs.record("INFO","CLIENT_CONNECTED",null,null,"Nowe połączenie TCP z "+client.address()); }
-                catch(RejectedExecutionException e) { client.close();clients.remove(client);clientSlots.release(); }
+                catch(RejectedExecutionException e) { client.close();clients.remove(client);if(enforcePerIp) releaseIpSlot(ipKey);clientSlots.release(); }
             } catch(IOException e) { if(!closed.get())unavailable(e);break; }
         }
         return null;
+    }
+    private boolean tryAcquireIpSlot(String ip,int limit) {
+        if(connectionsPerIp.size()>2048&&!connectionsPerIp.containsKey(ip)) return false;
+        var counter=connectionsPerIp.computeIfAbsent(ip,k->new java.util.concurrent.atomic.AtomicInteger());
+        if(counter.incrementAndGet()>limit) {
+            releaseIpSlot(ip);
+            return false;
+        }
+        return true;
+    }
+    private void releaseIpSlot(String ip) {
+        connectionsPerIp.computeIfPresent(ip,(k,v)->v.decrementAndGet()<=0?null:v);
     }
     private Void monitor() {
         try {

@@ -63,7 +63,7 @@ public final class ChatService {
                 + " WHERE m.auction_id IS NULL AND m.recipient_id IS NOT NULL "
                 + "   AND ((m.sender_id = ? AND m.recipient_id = u.id) OR (m.sender_id = u.id AND m.recipient_id = ?))) AS last_at "
                 + "FROM app_user u "
-                + "WHERE u.enabled = true AND u.id <> ? "
+                + "WHERE u.enabled = true AND NOT u.demo_seller AND u.id <> ? "
                 + "ORDER BY u.display_name ASC, u.id ASC LIMIT 200",
             rs -> {
                 long id = rs.getLong("id");
@@ -110,6 +110,8 @@ public final class ChatService {
                 AuctionRepository.visible(auction, active);
             } else if (recipientId != null) {
                 User target = auth.active(c, recipientId, false);
+                require(!Boolean.TRUE.equals(Sql.one(c, "SELECT demo_seller FROM app_user WHERE id=?", r -> r.getBoolean(1), target.id())),
+                    "FORBIDDEN", "Nie można wysyłać wiadomości prywatnych do konta systemowego.");
                 recipientName = target.displayName();
             }
             try (var ps = c.prepareStatement(
@@ -151,7 +153,9 @@ public final class ChatService {
                 Auction auction = auctions.get(c, auctionId, false);
                 AuctionRepository.visible(auction, actor);
             } else if (peerId != null) {
-                auth.active(c, peerId, false);
+                User peer = auth.active(c, peerId, false);
+                require(!Boolean.TRUE.equals(Sql.one(c, "SELECT demo_seller FROM app_user WHERE id=?", r -> r.getBoolean(1), peer.id())),
+                    "FORBIDDEN", "Konto systemowe nie obsługuje rozmów prywatnych.");
             }
             List<ChatMessage> newestFirst;
             String baseSelect =
@@ -259,6 +263,15 @@ public final class ChatService {
 
     private void enforceRateLimit(Long userId) {
         long now = System.nanoTime();
+        if (rateWindows.size() > 1024) {
+            rateWindows.entrySet().removeIf(entry -> {
+                Deque<Long> q = entry.getValue();
+                synchronized (q) {
+                    while (!q.isEmpty() && now - q.peekFirst() > WINDOW_NANOS) q.removeFirst();
+                    return q.isEmpty();
+                }
+            });
+        }
         Deque<Long> timestamps = rateWindows.computeIfAbsent(userId, k -> new ArrayDeque<>());
         synchronized (timestamps) {
             while (!timestamps.isEmpty() && now - timestamps.peekFirst() > WINDOW_NANOS) {
@@ -273,7 +286,15 @@ public final class ChatService {
 
     private static String sanitize(String raw) {
         if (raw == null) return "";
-        return raw.replace("\r\n", "\n").replace('\r', '\n').strip();
+        String normalized = raw.replace("\r\n", "\n").replace('\r', '\n');
+        StringBuilder sb = new StringBuilder(normalized.length());
+        for (int i = 0; i < normalized.length(); i++) {
+            char c = normalized.charAt(i);
+            if (c == '\u0000' || c == '\u007F' || AuthService.isBidiControl(c)) continue;
+            if (c < 0x20 && c != '\n') continue;
+            sb.append(c);
+        }
+        return sb.toString().strip();
     }
 
     private static ChatMessage map(ResultSet rs) throws SQLException {

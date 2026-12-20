@@ -314,27 +314,46 @@ public final class ClientGateway implements AutoCloseable {
     private void flushLogs() throws IOException {
         var batch=logs.batch();if(batch.isEmpty())return;JsonNode ack=request("LOG_BATCH",Map.of("entries",batch));List<UUID> ids=new ArrayList<>();for(JsonNode id:ack.path("eventIds"))ids.add(UUID.fromString(id.asText()));logs.acknowledge(ids);
     }
+    private static final long MAX_PREVIEW_REPORT_BYTES = 4L * 1024 * 1024;
+    private static final long MAX_FILE_REPORT_BYTES = 16L * 1024 * 1024;
+
     public String exportText(UUID auction) throws Exception {
         JsonNode start=request("EXPORT_REPORT_START",Map.of("auctionId",auction));UUID id=UUID.fromString(start.path("reportId").asText());
-        ByteArrayOutputStream out=new ByteArrayOutputStream();MessageDigest digest=MessageDigest.getInstance("SHA-256");long offset=0;
+        long expectedBytes=start.path("bytes").asLong(-1);
+        if(expectedBytes<0||expectedBytes>MAX_PREVIEW_REPORT_BYTES)throw new IOException("Raport przekracza bezpieczny limit podglądu (4 MB).");
+        ByteArrayOutputStream out=new ByteArrayOutputStream((int)Math.min(expectedBytes,65536));MessageDigest digest=MessageDigest.getInstance("SHA-256");long offset=0;
         while(true) {
-            JsonNode chunk=request("EXPORT_REPORT_CHUNK",Map.of("reportId",id,"offset",offset));byte[] bytes=Base64.getDecoder().decode(chunk.path("base64").asText());out.write(bytes);digest.update(bytes);offset+=bytes.length;
-            if(offset!=chunk.path("nextOffset").asLong())throw new IOException("Niespójny fragment raportu.");if(chunk.path("eof").asBoolean())break;
+            JsonNode chunk=request("EXPORT_REPORT_CHUNK",Map.of("reportId",id,"offset",offset));
+            byte[] bytes=Base64.getDecoder().decode(chunk.path("base64").asText());
+            boolean eof=chunk.path("eof").asBoolean();
+            if((bytes.length==0&&!eof)||bytes.length>16384||offset+bytes.length>expectedBytes)throw new IOException("Nieprawidłowy fragment raportu.");
+            out.write(bytes);digest.update(bytes);offset+=bytes.length;
+            if(offset!=chunk.path("nextOffset").asLong())throw new IOException("Niespójny fragment raportu.");if(eof)break;
         }
-        if(offset!=start.path("bytes").asLong()||!HexFormat.of().formatHex(digest.digest()).equals(start.path("sha256").asText()))throw new IOException("Niepoprawna suma kontrolna raportu.");
+        String computed=HexFormat.of().formatHex(digest.digest());
+        String expectedSha=start.path("sha256").asText("");
+        if(offset!=expectedBytes||!MessageDigest.isEqual(computed.getBytes(java.nio.charset.StandardCharsets.UTF_8),expectedSha.getBytes(java.nio.charset.StandardCharsets.UTF_8)))throw new IOException("Niepoprawna suma kontrolna raportu.");
         return out.toString(java.nio.charset.StandardCharsets.UTF_8);
     }
     public void export(UUID auction,Path destination) throws Exception {
         JsonNode start=request("EXPORT_REPORT_START",Map.of("auctionId",auction));UUID id=UUID.fromString(start.path("reportId").asText());
+        long expectedBytes=start.path("bytes").asLong(-1);
+        if(expectedBytes<0||expectedBytes>MAX_FILE_REPORT_BYTES)throw new IOException("Raport przekracza bezpieczny limit pobrania (16 MB).");
         Path temporary=destination.resolveSibling(destination.getFileName()+"."+UUID.randomUUID()+".part");MessageDigest digest=MessageDigest.getInstance("SHA-256");long offset=0;
         try {
             try(OutputStream out=Files.newOutputStream(temporary,StandardOpenOption.CREATE_NEW)) {
                 while(true) {
-                    JsonNode chunk=request("EXPORT_REPORT_CHUNK",Map.of("reportId",id,"offset",offset));byte[] bytes=Base64.getDecoder().decode(chunk.path("base64").asText());out.write(bytes);digest.update(bytes);offset+=bytes.length;
-                    if(offset!=chunk.path("nextOffset").asLong())throw new IOException("Niespójny fragment raportu.");if(chunk.path("eof").asBoolean())break;
+                    JsonNode chunk=request("EXPORT_REPORT_CHUNK",Map.of("reportId",id,"offset",offset));
+                    byte[] bytes=Base64.getDecoder().decode(chunk.path("base64").asText());
+                    boolean eof=chunk.path("eof").asBoolean();
+                    if((bytes.length==0&&!eof)||bytes.length>16384||offset+bytes.length>expectedBytes)throw new IOException("Nieprawidłowy fragment raportu.");
+                    out.write(bytes);digest.update(bytes);offset+=bytes.length;
+                    if(offset!=chunk.path("nextOffset").asLong())throw new IOException("Niespójny fragment raportu.");if(eof)break;
                 }
             }
-            if(offset!=start.path("bytes").asLong()||!HexFormat.of().formatHex(digest.digest()).equals(start.path("sha256").asText()))throw new IOException("Niepoprawna suma kontrolna raportu.");
+            String computed=HexFormat.of().formatHex(digest.digest());
+            String expectedSha=start.path("sha256").asText("");
+            if(offset!=expectedBytes||!MessageDigest.isEqual(computed.getBytes(java.nio.charset.StandardCharsets.UTF_8),expectedSha.getBytes(java.nio.charset.StandardCharsets.UTF_8)))throw new IOException("Niepoprawna suma kontrolna raportu.");
             Files.move(temporary,destination,StandardCopyOption.REPLACE_EXISTING);
         }finally { Files.deleteIfExists(temporary); }
     }

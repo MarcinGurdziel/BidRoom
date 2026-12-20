@@ -71,4 +71,35 @@ final class CsvExporterTest {
         assertTrue(chatTxt.contains("[ZABLOKOWANE]"));
         assertTrue(chatTxt.contains("Wiadomość testowa; moderacja"));
     }
+
+    @Test void neutralizesCsvFormulaInjectionAndControlCharacters() {
+        Instant now = Instant.parse("2026-12-20T12:00:00Z");
+        Auction malicious = new Auction(UUID.randomUUID(), 1L, "@SUM(1+1)", "=HYPERLINK(\"http://example.invalid\",\"Klik\")",
+            "Opis", "OTHER", Status.ACTIVE, 100, 10, now, now, now, 300,
+            120L, 2L, "+cmd|' /C calc'!A0", 1, 1, now, null, null, 7, 1);
+        String csv = CsvExporter.auctionsCsv(List.of(malicious), c -> "Inne", s -> "Aktywna", Instant::toString);
+        assertTrue(csv.contains("\"'=HYPERLINK("), "Formuła = musi zostać zneutralizowana apostrofem");
+        assertTrue(csv.contains("'@SUM(1+1)"), "Formuła @ musi zostać zneutralizowana apostrofem");
+        assertTrue(csv.contains("'+cmd|' /C calc'!A0"), "Formuła + musi zostać zneutralizowana apostrofem");
+
+        var chatLog = pl.edu.bidroom.common.Json.object();
+        chatLog.put("id", 101L);
+        chatLog.put("createdAt", now.toString());
+        chatLog.put("scope", "GLOBAL");
+        chatLog.put("senderId", 9L);
+        chatLog.put("senderLogin", "tester");
+        chatLog.put("senderName", "Tester\u001B[31m\u202E");
+        chatLog.put("senderEnabled", true);
+        chatLog.put("body", "-1+1\u0000\u001B[31m");
+        String chatCsv = CsvExporter.chatLogsCsv(List.of(chatLog), s -> s, n -> "Czat ogólny", n -> "Wszyscy");
+        assertTrue(chatCsv.contains(";-1+1") == false && chatCsv.contains("'-1+1"), "Formuła -1+1 musi zostać zneutralizowana");
+        assertFalse(chatCsv.contains("\u001B"), "Sekwencje sterujące ESC muszą zostać usunięte");
+        assertFalse(chatCsv.contains("\u202E"), "Znaki Unicode Bidi override muszą zostać usunięte");
+        assertFalse(chatCsv.contains("\u0000"), "Bajt NUL musi zostać usunięty");
+
+        String chatTxt = CsvExporter.chatLogsText(List.of(chatLog), "20.12.2026 12:00:00", "brak",
+            s -> s, n -> "Czat ogólny", n -> "Wszyscy");
+        assertFalse(chatTxt.contains("\u001B"));
+        assertFalse(chatTxt.contains("\u202E"));
+    }
 }

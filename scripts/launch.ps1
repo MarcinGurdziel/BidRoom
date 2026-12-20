@@ -33,9 +33,10 @@ if($Action -eq 'Client') {
             throw 'Brak zbudowanego klienta. Uruchom najpierw 0-Przygotuj-projekt.cmd (lub scripts/build-project.ps1).'
         }
         $discovered = (& "$env:JAVA_HOME/bin/java.exe" -cp $libPath pl.edu.bidroom.common.LanDiscovery 1800 | Select-Object -First 1)
-        if ($discovered -and $discovered -match '^([^:]+):(\d+)$') {
+        if ($discovered -and $discovered -match '^([A-Za-z0-9.\-]+):(\d{1,5})$') {
             $targetHost = $Matches[1]
             $targetPort = [int]$Matches[2]
+            if ($targetPort -lt 1 -or $targetPort -gt 65535) { throw 'Wykryty serwer zglosil nieprawidlowy port.' }
             Write-Output "Wykryto serwer BidRoom w sieci lokalnej: ${targetHost}:${targetPort}"
             & "$PSScriptRoot/assert-server.ps1" -ServerHost $targetHost -Port $targetPort -TimeoutMs 2500
         } else {
@@ -45,11 +46,17 @@ if($Action -eq 'Client') {
                 throw 'Nie znaleziono serwera BidRoom. Uruchom 1-Start-serwera.cmd na jednym z komputerow w tej samej sieci.'
             }
             $trimmed = $manual.Trim()
-            if ($trimmed -match '^([^:]+):(\d+)$') {
+            if ($trimmed -match '^([A-Za-z0-9.\-]+):(\d{1,5})$') {
                 $targetHost = $Matches[1]
                 $targetPort = [int]$Matches[2]
             } else {
                 $targetHost = $trimmed
+            }
+            if ($targetHost -notmatch '^[A-Za-z0-9.\-:\[\]]{1,253}$') {
+                throw 'Nieprawidlowy adres IP lub nazwa hosta serwera.'
+            }
+            if ($targetPort -lt 1 -or $targetPort -gt 65535) {
+                throw 'Nieprawidlowy numer portu serwera (1-65535).'
             }
             & "$PSScriptRoot/assert-server.ps1" -ServerHost $targetHost -Port $targetPort -TimeoutMs 3000
         }

@@ -11,6 +11,8 @@ import java.util.concurrent.*;
 
 public final class LogService implements AutoCloseable {
     private record ServerEvent(String level, String type, Long userId, UUID auctionId, String message) { }
+    private record ClientLogWindow(long minute, java.util.concurrent.atomic.AtomicInteger count) { }
+    private static final int MAX_CLIENT_LOGS_PER_MINUTE = 150;
 
     private final Database db;
     private final DurableLog spool;
@@ -18,6 +20,7 @@ public final class LogService implements AutoCloseable {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ArrayBlockingQueue<ServerEvent> queue = new ArrayBlockingQueue<>(512);
     private final ConcurrentHashMap<UUID, Long> serverEventUsers = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, ClientLogWindow> clientLogWindows = new ConcurrentHashMap<>();
     private volatile Runnable onSaved = () -> { };
     private volatile boolean closed;
 
@@ -38,8 +41,9 @@ public final class LogService implements AutoCloseable {
 
     public void record(String level, String type, Long userId, UUID auctionId, String message) {
         String safeLevel = Set.of("INFO", "WARN", "ERROR").contains(level) ? level : "INFO";
-        String safeType = type == null || type.isBlank() ? "SERVER_EVENT" : type.length() > 60 ? type.substring(0, 60) : type;
-        String safeMessage = message == null ? "" : message.length() > 1000 ? message.substring(0, 1000) : message;
+        String cleanType = AuthService.sanitizeSingleLine(type, 60);
+        String safeType = cleanType.isEmpty() ? "SERVER_EVENT" : cleanType;
+        String safeMessage = AuthService.sanitizeSingleLine(message, 1000);
         if (!queue.offer(new ServerEvent(safeLevel, safeType, userId, auctionId, safeMessage))) {
             System.err.println("Przepełnienie kolejki diagnostycznej");
         }
@@ -47,17 +51,40 @@ public final class LogService implements AutoCloseable {
 
     public List<UUID> clientBatch(Long user, List<Entry> entries) throws Exception {
         BusinessException.require(entries.size() <= 50, "BAD_REQUEST", "Paczka może mieć do 50 wpisów.");
+        if (entries.isEmpty()) return List.of();
+        enforceClientLogRateLimit(user, entries.size());
+        List<Entry> sanitized = new ArrayList<>(entries.size());
         for (Entry e : entries) {
             BusinessException.require(e.eventId() != null && e.installationId() != null && e.clientOccurredAt() != null,
                 "BAD_REQUEST", "Niepełny wpis logu.");
-            AuthService.text(e.message(), 0, 1000, "Wiadomość");
-            AuthService.text(e.eventType(), 1, 60, "Typ zdarzenia");
+            String cleanType = AuthService.text(e.eventType(), 1, 60, "Typ zdarzenia");
+            BusinessException.require(cleanType.matches("[A-Za-z0-9_.-]{1,60}"),
+                "BAD_REQUEST", "Nieprawidłowy typ zdarzenia logu.");
+            BusinessException.require(e.message() != null && e.message().length() <= 1000,
+                "VALIDATION_ERROR", "Wiadomość: od 0 do 1000 znaków.");
+            String cleanMessage = AuthService.sanitizeSingleLine(e.message(), 1000);
             BusinessException.require(Set.of("INFO", "WARN", "ERROR").contains(e.level()),
                 "BAD_REQUEST", "Nieprawidłowy poziom logu.");
+            sanitized.add(new Entry(e.eventId(), e.installationId(), e.clientOccurredAt(),
+                e.level(), cleanType, e.auctionId(), e.commandRequestId(), cleanMessage));
         }
-        List<UUID> saved = save("CLIENT", user, entries);
+        List<UUID> saved = save("CLIENT", user, sanitized);
         if (!saved.isEmpty()) notifySaved();
         return saved;
+    }
+
+    private void enforceClientLogRateLimit(Long userId, int batchSize) {
+        long minute = System.nanoTime() / 60_000_000_000L;
+        if (clientLogWindows.size() > 1024) {
+            clientLogWindows.entrySet().removeIf(entry -> entry.getValue().minute() != minute);
+        }
+        ClientLogWindow window = clientLogWindows.compute(userId,
+            (k, old) -> old == null || old.minute() != minute
+                ? new ClientLogWindow(minute, new java.util.concurrent.atomic.AtomicInteger())
+                : old);
+        if (window.count().addAndGet(batchSize) > MAX_CLIENT_LOGS_PER_MINUTE) {
+            throw new BusinessException("RATE_LIMITED", "Przekroczono limit logów klienta. Spróbuj za minutę.");
+        }
     }
 
     private List<UUID> save(String origin, Long user, List<Entry> batch) throws Exception {
@@ -101,7 +128,10 @@ public final class LogService implements AutoCloseable {
 
     private void enqueueToSpool(ServerEvent ev) {
         UUID eventId = spool.appendEntry(ev.level(), ev.type(), ev.message(), ev.auctionId(), null);
-        if (ev.userId() != null) serverEventUsers.put(eventId, ev.userId());
+        if (ev.userId() != null) {
+            if (serverEventUsers.size() > 6000) serverEventUsers.clear();
+            serverEventUsers.put(eventId, ev.userId());
+        }
     }
 
     private void flush() {

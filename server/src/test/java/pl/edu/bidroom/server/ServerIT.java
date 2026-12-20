@@ -698,5 +698,75 @@ class ServerIT {
             } catch(Exception e) { return false; }
         });
     }
+
+    @Test void securityHardeningBlocksNulDosControlCharsLikeWildcardsSlotAbuseAndDemoDms() throws Exception {
+        // 1. NUL byte in unauthenticated or authenticated payloads must be rejected cleanly without fail-stopping the server.
+        RpcConnection anon=connect();
+        assertEquals("BAD_REQUEST",anon.request("REGISTER",new Registration("nul_user","Bad\u0000Name",password)).error().code());
+        assertEquals("BAD_REQUEST",anon.request("LOGIN",new Credentials("nul\u0000login",password)).error().code());
+        assertTrue(server.isHealthy(),"NUL byte in request must never trigger server fail-stop");
+
+        RpcConnection owner=user("sec_owner"),admin=connect();
+        admin.request("LOGIN",new Credentials("admin_test",password)).checked();
+        assertEquals("BAD_REQUEST",owner.request("LIST_AUCTIONS",Map.of("view","active","query","a\u0000b")).error().code());
+        assertEquals("BAD_REQUEST",owner.request("SEND_CHAT",Map.of("body","hej\u0000swiecie")).error().code());
+        assertTrue(server.isHealthy());
+
+        // 2. Single-line control chars / ANSI / Unicode Bidi overrides rejected; chat sanitizes them cleanly.
+        assertEquals("VALIDATION_ERROR",anon.request("REGISTER",new Registration("ctrl_user","Line1\nLine2",password)).error().code());
+        assertEquals("VALIDATION_ERROR",anon.request("REGISTER",new Registration("bidi_user","Safe\u202EAdmin",password)).error().code());
+        assertEquals("VALIDATION_ERROR",owner.request("CREATE_DRAFT",new Draft(null,0,"Tytuł\u001B[31m","Opis","OTHER",100,10,null,90)).error().code());
+
+        ChatMessage cleaned=Json.read(owner.request("SEND_CHAT",Map.of("body","Cześć\u001B\u202E 🔥")).checked(),ChatMessage.class);
+        assertEquals("Cześć 🔥",cleaned.body());
+
+        // 3. SQL LIKE wildcards (%) must match literally in catalog and user search.
+        Auction live=published(owner);
+        assertEquals(0,owner.request("LIST_AUCTIONS",Map.of("view","active","query","%")).checked().path("items").size());
+        assertEquals(0,admin.request("ADMIN_LIST_USERS",Map.of("query","%")).checked().path("items").size());
+
+        // 4. Per-user concurrent photo upload cap (max 2) + immediate slot release on PHOTO_FINISH without PHOTO_ABORT.
+        Auction d1=Json.read(owner.request("CREATE_DRAFT",new Draft(null,0,"Foto 1","","OTHER",100,10,null,90)).checked(),Auction.class);
+        Auction d2=Json.read(owner.request("CREATE_DRAFT",new Draft(null,0,"Foto 2","","OTHER",100,10,null,90)).checked(),Auction.class);
+        Auction d3=Json.read(owner.request("CREATE_DRAFT",new Draft(null,0,"Foto 3","","OTHER",100,10,null,90)).checked(),Auction.class);
+        byte[] img=image();String sha=pl.edu.bidroom.server.service.PhotoService.sha(img);
+        String up1=owner.request("PHOTO_BEGIN",Map.of("auctionId",d1.auctionId(),"expectedVersion",d1.version(),"bytes",img.length,"sha256",sha)).checked().path("uploadId").asText();
+        String up2=owner.request("PHOTO_BEGIN",Map.of("auctionId",d2.auctionId(),"expectedVersion",d2.version(),"bytes",img.length,"sha256",sha)).checked().path("uploadId").asText();
+        assertEquals("CAPACITY_REACHED",owner.request("PHOTO_BEGIN",Map.of("auctionId",d3.auctionId(),"expectedVersion",d3.version(),"bytes",img.length,"sha256",sha)).error().code());
+        owner.request("PHOTO_CHUNK",Map.of("uploadId",up1,"offset",0,"base64",Base64.getEncoder().encodeToString(img))).checked();
+        owner.request("PHOTO_FINISH",Map.of("uploadId",up1)).checked(); // Without calling PHOTO_ABORT!
+        String up3=owner.request("PHOTO_BEGIN",Map.of("auctionId",d3.auctionId(),"expectedVersion",d3.version(),"bytes",img.length,"sha256",sha)).checked().path("uploadId").asText();
+        owner.request("PHOTO_ABORT",Map.of("uploadId",up2)).checked();
+        owner.request("PHOTO_ABORT",Map.of("uploadId",up3)).checked();
+
+        // 5. System demo_seller account is hidden from chat peers and rejects DMs.
+        Long botId=Json.read(admin.request("ADMIN_CREATE_USER",new NewUser("bot_demo","Bot Systemowy",password,"USER")).checked(),User.class).id();
+        server.database().transaction(c->{
+            Sql.update(c,"UPDATE app_user SET demo_seller=true WHERE id=?",botId);
+            return null;
+        });
+        var peers=owner.request("LIST_CHAT_PEERS",Map.of()).checked().path("items");
+        assertTrue(peers.valueStream().noneMatch(n->"bot_demo".equals(n.path("login").asText())));
+        assertEquals("FORBIDDEN",owner.request("SEND_CHAT",Map.of("recipientId",botId,"body","Hej bot")).error().code());
+        assertEquals("FORBIDDEN",owner.request("GET_CHAT",Map.of("peerId",botId)).error().code());
+
+        // 6. LOG_BATCH rejects invalid eventType and rate-limits flooding.
+        var badEntry=new DurableLog.Entry(UUID.randomUUID(),UUID.randomUUID(),clock.instant(),"INFO","BAD TYPE!",live.auctionId(),null,"ok");
+        assertEquals("BAD_REQUEST",owner.request("LOG_BATCH",Map.of("entries",List.of(badEntry))).error().code());
+        List<DurableLog.Entry> fifty=new ArrayList<>();
+        for(int i=0;i<50;i++) fifty.add(new DurableLog.Entry(UUID.randomUUID(),UUID.randomUUID(),clock.instant(),"INFO","FLOOD_TEST",null,null,"msg "+i));
+        for(int b=0;b<2;b++) owner.request("LOG_BATCH",Map.of("entries",fifty)).checked();
+        assertEquals("RATE_LIMITED",owner.request("LOG_BATCH",Map.of("entries",fifty)).error().code());
+
+        // 7. SESSION_RESUME is rate-limited against brute-force token probing.
+        RpcConnection probe=connect();
+        boolean limited=false;
+        for(int i=0;i<65;i++) {
+            Wire res=probe.request("SESSION_RESUME",Map.of("token","invalid-token-"+i));
+            assertFalse(res.ok());
+            if("RATE_LIMITED".equals(res.error().code())) { limited=true;break; }
+        }
+        assertTrue(limited,"SESSION_RESUME musi podlegać ograniczeniu liczby prób (RateLimiter)");
+    }
 }
 
