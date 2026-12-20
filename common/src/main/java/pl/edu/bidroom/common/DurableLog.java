@@ -1,6 +1,5 @@
 package pl.edu.bidroom.common;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.io.*;
 import java.nio.file.*;
 import java.time.Instant;
@@ -48,7 +47,6 @@ public final class DurableLog {
     public void acknowledge(Collection<UUID> ids) {
         lock.lock();try { ids.forEach(entries::remove);persist(); }finally { lock.unlock(); }
     }
-    public long dropped() { return dropped; }
     private void persist() {
         Path temp=file.resolveSibling("diagnostics.tmp");
         try {

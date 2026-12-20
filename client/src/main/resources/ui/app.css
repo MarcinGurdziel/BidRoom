@@ -160,7 +160,6 @@
     -fx-border-radius: 13;
 }
 .auction-card { -fx-padding: 13; }
-.auction-card:hover { -fx-border-color: -item-accent; }
 .auction-title { -fx-font-size: 17px; -fx-font-weight: bold; -fx-alignment: TOP_LEFT; }
 .auction-status, .card-category {
     -fx-font-size: 11px;
@@ -188,7 +187,6 @@
 .price { -fx-font-size: 32px; -fx-font-weight: bold; }
 .timer { -fx-font-size: 23px; -fx-font-weight: bold; -fx-text-fill: -room-amber; }
 .success { -fx-text-fill: -room-mint; }
-.warning { -fx-text-fill: -room-amber; }
 .error { -fx-text-fill: -room-danger; }
 .win-notice {
     -fx-padding: 16;

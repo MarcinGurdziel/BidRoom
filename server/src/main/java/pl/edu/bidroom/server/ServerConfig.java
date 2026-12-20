@@ -31,7 +31,7 @@ public record ServerConfig(String profile, String host, int port, String dbUrl, 
             try {
                 var values = Json.MAPPER.readTree(Files.readAllBytes(path));
                 if (!values.isObject()) throw new IOException("Invalid configuration structure");
-                values.fields().forEachRemaining(entry -> {
+                values.properties().forEach(entry -> {
                     if (entry.getKey().startsWith("BIDROOM_") && entry.getValue().isTextual()) result.put(entry.getKey(),entry.getValue().asText());
                 });
             } catch (IOException e) {

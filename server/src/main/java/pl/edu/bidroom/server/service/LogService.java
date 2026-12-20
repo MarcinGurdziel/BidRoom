@@ -155,11 +155,6 @@ public final class LogService implements AutoCloseable {
 
     public enum LogOrder { RECEIVED_AT, CLIENT_OCCURRED_AT }
 
-    public List<JsonNode> query(String origin, String user, String auction, String level, Instant from, Instant to,
-                                LogOrder order, boolean descending, int offset, int limit) throws Exception {
-        return query(origin, user, auction, level, "", from, to, order, descending, offset, limit);
-    }
-
     public List<JsonNode> query(String origin, String user, String auction, String level, String queryText,
                                 Instant from, Instant to, LogOrder order, boolean descending, int offset, int limit) throws Exception {
         String direction = descending ? " DESC" : " ASC";

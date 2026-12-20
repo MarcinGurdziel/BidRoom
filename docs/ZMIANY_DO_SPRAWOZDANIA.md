@@ -78,6 +78,7 @@ Przeprowadzono pełny przegląd bezpieczeństwa kodu (`common`, `server`, `clien
   - zastosowano stałoczasowe porównywanie (`MessageDigest.isEqual`) dla skrótów HMAC i SHA-256,
   - dodano eskejpowanie znaków wieloznacznych SQL `LIKE` (`%`, `_`, `\`) w wyszukiwarce aukcji i użytkowników, ukryto konto systemowe `demo_seller` przed czatem prywatnym, dodano kontrolę ścieżek raportów (`safeFile`) i limity rozmiaru pobieranych raportów po stronie klienta (`4 MB` podgląd / `16 MB` zapis),
   - utwardzono kontener produkcyjny w `deploy/compose.production.yaml` (`cap_drop: [ALL]`, `no-new-privileges:true`) oraz walidację domeny (`..`) w skryptach `deploy/`.
+- **Czyszczenie martwego kodu i eliminacja ostrzeżeń kompilatora (`common`, `server`, `client`, `app.css`):** usunięto wszystkie nieużywane konstruktory i przeciążenia po poprzednich iteracjach (`Dispatcher`, `AuthService.bootstrap`, `LogService.query`, `Models.User`, `OfferHistory`, `ShopLookbook`, `WinNotifications`), martwe metody (`ArenaView.renderAuctions`, `ChatPanel.peerId`, `SoundEffects.isEnabled`, `ServerApp.auth`, `DurableLog.dropped`), pozostałość obsługi `asOf` w `AdminTable`, nieużywane importy, zbędny/zduplikowany CSS (`.warning`, duplikat `.auction-card:hover`) oraz przestarzałe wywołania Jackson `JsonNode.fields()` (zastąpione przez `properties()` — zero ostrzeżeń `javac`).
 
 ---
 

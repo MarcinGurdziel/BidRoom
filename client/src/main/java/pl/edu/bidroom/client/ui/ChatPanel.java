@@ -177,10 +177,6 @@ final class ChatPanel extends VBox {
         return auctionId;
     }
 
-    Long peerId() {
-        return peerId;
-    }
-
     void switchDirectTarget(Long newPeerId, String peerDisplayName, String heading, String subtitle) {
         switchScope(null, newPeerId, peerDisplayName, heading, subtitle, "globalChat", true);
     }

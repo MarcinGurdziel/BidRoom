@@ -9,7 +9,6 @@ public final class Models {
         public boolean terminal() { return this == FINISHED || this == CANCELLED; }
     }
     public record User(Long id, String login, String displayName, String role, boolean enabled, UUID legacyId) {
-        public User(Long id,String login,String displayName,String role,boolean enabled) { this(id,login,displayName,role,enabled,null); }
         public boolean admin() { return "ADMIN".equals(role); }
     }
     public record Auction(UUID auctionId, Long ownerId, String ownerName, String title, String description,

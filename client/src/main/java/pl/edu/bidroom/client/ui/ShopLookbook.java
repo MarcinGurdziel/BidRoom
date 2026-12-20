@@ -66,10 +66,6 @@ final class ShopLookbook extends HBox {
     private boolean hovered;
     private double backRatio;
 
-    ShopLookbook(ObservableDoubleValue viewportHeight) {
-        this(viewportHeight, null);
-    }
-
     ShopLookbook(ObservableDoubleValue viewportHeight, BiConsumer<Image, String> onZoom) {
         setId("shopLookbook");
         getStyleClass().add("shop-hero");

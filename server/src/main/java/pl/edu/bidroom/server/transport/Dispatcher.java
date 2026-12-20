@@ -15,15 +15,6 @@ public final class Dispatcher {
     private final PhotoService photos;private final ChatService chat;private final Metrics metrics;private final java.util.function.Consumer<UUID> watcherNotifier;private final java.util.function.Supplier<Set<Long>> onlineUsers;
     @FunctionalInterface public interface Metrics {Object get() throws Exception;}
     private final RateLimiter limiter=new RateLimiter();
-    public Dispatcher(Database db,AuthService auth,AuctionService auctions,CommandService commands,LogService logs,ReportService reports,PhotoService photos,Clock clock,ServerConfig config,Metrics metrics) {
-        this(db,auth,auctions,commands,logs,reports,photos,clock,config,metrics,id->{});
-    }
-    public Dispatcher(Database db,AuthService auth,AuctionService auctions,CommandService commands,LogService logs,ReportService reports,PhotoService photos,Clock clock,ServerConfig config,Metrics metrics,java.util.function.Consumer<UUID> watcherNotifier) {
-        this(db,auth,auctions,commands,logs,reports,photos,null,clock,config,metrics,watcherNotifier,Set::of);
-    }
-    public Dispatcher(Database db,AuthService auth,AuctionService auctions,CommandService commands,LogService logs,ReportService reports,PhotoService photos,ChatService chat,Clock clock,ServerConfig config,Metrics metrics,java.util.function.Consumer<UUID> watcherNotifier) {
-        this(db,auth,auctions,commands,logs,reports,photos,chat,clock,config,metrics,watcherNotifier,Set::of);
-    }
     public Dispatcher(Database db,AuthService auth,AuctionService auctions,CommandService commands,LogService logs,ReportService reports,PhotoService photos,ChatService chat,Clock clock,ServerConfig config,Metrics metrics,java.util.function.Consumer<UUID> watcherNotifier,java.util.function.Supplier<Set<Long>> onlineUsers) {
         this.db=db;this.auth=auth;this.auctions=auctions;this.commands=commands;this.logs=logs;this.reports=reports;this.clock=clock;this.config=config;this.photos=photos;this.chat=chat;this.metrics=metrics;this.watcherNotifier=watcherNotifier;this.onlineUsers=onlineUsers==null?Set::of:onlineUsers;
     }
@@ -309,9 +300,7 @@ public final class Dispatcher {
         if(node==null) return false;
         if(node.isTextual()) return node.textValue().indexOf('\u0000')>=0;
         if(node.isObject()) {
-            var fields=node.fields();
-            while(fields.hasNext()) {
-                var entry=fields.next();
+            for(var entry:node.properties()) {
                 if(entry.getKey().indexOf('\u0000')>=0||containsNulByte(entry.getValue())) return true;
             }
         } else if(node.isArray()) {

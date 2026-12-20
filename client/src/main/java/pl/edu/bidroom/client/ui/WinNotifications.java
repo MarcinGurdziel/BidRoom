@@ -30,10 +30,6 @@ final class WinNotifications {
     private boolean loading;
     private long nextCheck;
 
-    WinNotifications(StackPane host,ClientGateway gateway,Consumer<UUID> openAuction) {
-        this(host, gateway, openAuction, id -> {});
-    }
-
     WinNotifications(StackPane host,ClientGateway gateway,Consumer<UUID> openAuction,Consumer<UUID> onWinShown) {
         this.host = host;
         this.gateway = gateway;

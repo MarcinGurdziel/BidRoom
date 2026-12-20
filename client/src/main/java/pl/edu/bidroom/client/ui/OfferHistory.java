@@ -37,10 +37,6 @@ final class OfferHistory extends VBox {
     private boolean loading;
     private boolean refreshQueued;
 
-    OfferHistory(ClientGateway gateway, UUID auctionId, Function<Instant, String> formatDate) {
-        this(gateway, auctionId, formatDate, bids -> { });
-    }
-
     OfferHistory(ClientGateway gateway, UUID auctionId, Function<Instant, String> formatDate,
                  Consumer<List<Bid>> onLoadedCallback) {
         this.gateway = gateway;

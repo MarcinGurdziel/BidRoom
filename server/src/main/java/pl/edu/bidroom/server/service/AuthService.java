@@ -30,9 +30,6 @@ public final class AuthService {
         PasswordHasher.Hash hash=passwords.create(input.password());
         return db.transaction(c -> insert(c,login,display,hash,"USER",null));
     }
-    public void bootstrap(String login,String password) throws Exception {
-        bootstrap(login,password,false);
-    }
     public void bootstrap(String login,String password,boolean syncExistingPassword) throws Exception {
         if(login==null||password==null) return;
         String normalized=login(login);

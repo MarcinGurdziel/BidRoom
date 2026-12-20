@@ -241,7 +241,6 @@ public final class ServerApp implements AutoCloseable {
     public int port() { return listener.getLocalPort(); }
     public Database database() { return db; }
     public AuctionService auctions() { return auctions; }
-    public AuthService auth() { return auth; }
     public Object metrics() throws Exception {
         var result=new java.util.LinkedHashMap<String,Object>();
         result.put("uptimeSeconds",TimeUnit.NANOSECONDS.toSeconds(System.nanoTime()-started));result.put("clients",clients.size());result.put("maxClients",config.maxClients());

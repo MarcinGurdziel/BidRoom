@@ -139,10 +139,6 @@ final class ArenaView extends VBox {
         layoutCards(desiredColumns(activeCards.size()));
     }
 
-    void renderAuctions(List<Auction> auctions) {
-        syncAuctions(auctions);
-    }
-
     void syncAuctions(List<Auction> auctions) {
         if (auctions.isEmpty()) {
             tiles.values().forEach(Tile::dispose);
